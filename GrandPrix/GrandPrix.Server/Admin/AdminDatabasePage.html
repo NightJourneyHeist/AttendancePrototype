@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+    <title>Grand Prix | Database</title>
+
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #151923;
+            color: white;
+            margin: 0;
+            padding: 30px;
+        }
+
+        .container {
+            max-width: 1000px;
+            margin: auto;
+            background: #242b38;
+            padding: 25px;
+            border-radius: 14px;
+        }
+
+        h1, h2 {
+            text-align: center;
+        }
+
+        p {
+            color: #b8c1d1;
+        }
+
+        .actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin: 25px 0;
+        }
+
+        button {
+            flex: 1;
+            min-width: 180px;
+            padding: 12px;
+            background: #5278e8;
+            color: white;
+            border: none;
+            border-radius: 7px;
+            cursor: pointer;
+            font-size: 15px;
+        }
+
+        button:disabled {
+            opacity: 0.5;
+        }
+
+        #result {
+            margin: 15px 0;
+            color: #7ee6a1;
+        }
+
+        .table-container {
+            overflow-x: auto;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 20px;
+            white-space: nowrap;
+        }
+
+        th, td {
+            padding: 12px;
+            text-align: left;
+            border-bottom: 1px solid #414b5c;
+        }
+
+        th {
+            background: #303b4d;
+        }
+
+        .yes {
+            color: #7ee6a1;
+        }
+
+        .no {
+            color: #ff8585;
+        }
+
+        a {
+            color: #8caaff;
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <h1>Grand Prix</h1>
+    <h2>Database Management</h2>
+
+    <p>
+        Initialize the databases, import the approved student roster,
+        and inspect student registration and attendance.
+    </p>
+
+    <div class="actions">
+
+        <button onclick="initializeDatabase()">
+            Initialize Databases
+        </button>
+
+        <button onclick="importRoster()">
+            Import Student CSV
+        </button>
+
+        <button onclick="loadStudents()">
+            Refresh Database View
+        </button>
+
+    </div>
+
+    <div id="result"></div>
+
+    <h2>Student Records</h2>
+
+    <div class="table-container">
+
+        <table>
+
+            <thead>
+                <tr>
+                    <th>Student ID</th>
+                    <th>Name</th>
+                    <th>Email</th>
+                    <th>Activated</th>
+                    <th>Attended</th>
+                    <th>Recorded At (UTC)</th>
+                </tr>
+            </thead>
+
+            <tbody id="studentTable">
+                <tr>
+                    <td colspan="6">Click Refresh Database View.</td>
+                </tr>
+            </tbody>
+
+        </table>
+
+    </div>
+
+    <p>
+        <a href="/admin">Return to Activation Dashboard</a>
+    </p>
+
+</div>
+
+<script>
+
+const result = document.getElementById("result");
+const table = document.getElementById("studentTable");
+
+
+async function initializeDatabase() {
+
+    result.innerText = "Initializing databases...";
+
+    try {
+
+        const response = await fetch("/admin/database/initialize", {
+            method: "POST"
+        });
+
+        const data = await response.json();
+
+        result.innerText = data.message;
+
+        if (response.ok)
+            await loadStudents();
+
+    }
+    catch {
+        result.innerText = "Could not contact the server.";
+    }
+}
+
+
+async function importRoster() {
+
+    result.innerText = "Importing student roster...";
+
+    try {
+
+        const response = await fetch("/admin/database/import", {
+            method: "POST"
+        });
+
+        const data = await response.json();
+
+        result.innerText = data.message;
+
+        if (response.ok)
+            await loadStudents();
+
+    }
+    catch {
+        result.innerText = "Could not contact the server.";
+    }
+}
+
+
+async function loadStudents() {
+
+    result.innerText = "Loading student records...";
+
+    try {
+
+        const response = await fetch("/admin/database/students");
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            result.innerText = data.message || "Could not load database.";
+            return;
+        }
+
+        table.innerHTML = "";
+
+        if (data.length === 0) {
+
+            table.innerHTML = `
+                <tr>
+                    <td colspan="6">No students found.</td>
+                </tr>
+            `;
+
+            result.innerText = "Database is empty.";
+            return;
+        }
+
+        for (const student of data) {
+
+            const row = document.createElement("tr");
+
+            row.innerHTML = `
+                <td>${student.studentID}</td>
+                <td>${escapeHtml(student.name)}</td>
+                <td>${escapeHtml(student.email)}</td>
+                <td class="${student.isActivated ? "yes" : "no"}">
+                    ${student.isActivated ? "Yes" : "No"}
+                </td>
+                <td class="${student.attended ? "yes" : "no"}">
+                    ${student.attended ? "Yes" : "No"}
+                </td>
+                <td>${escapeHtml(student.recordedAtUtc ?? "-")}</td>
+            `;
+
+            table.appendChild(row);
+        }
+
+        result.innerText = `Loaded ${data.length} student records.`;
+
+    }
+    catch {
+        result.innerText = "Could not contact the server.";
+    }
+}
+
+
+function escapeHtml(value) {
+
+    return String(value).replace(/[&<>"']/g, character => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;"
+    })[character]);
+}
+
+</script>
+
+</body>
+</html>

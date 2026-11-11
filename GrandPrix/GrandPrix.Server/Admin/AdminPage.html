@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+    <title>Grand Prix | Admin</title>
+
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #151923;
+            color: white;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+        }
+
+        .container {
+            background: #242b38;
+            padding: 30px;
+            border-radius: 14px;
+            width: 90%;
+            max-width: 380px;
+            text-align: center;
+        }
+
+        h1 { margin-bottom: 8px; }
+        p { color: #b8c1d1; }
+
+        input {
+            box-sizing: border-box;
+            width: 100%;
+            padding: 12px;
+            margin: 15px 0;
+            border-radius: 7px;
+            border: none;
+            font-size: 16px;
+        }
+
+        button {
+            width: 100%;
+            padding: 12px;
+            background: #5278e8;
+            color: white;
+            border: none;
+            border-radius: 7px;
+            font-size: 16px;
+            cursor: pointer;
+        }
+
+        button:disabled { opacity: 0.5; }
+
+        #result {
+            margin-top: 20px;
+            overflow-wrap: anywhere;
+        }
+
+        #code {
+            font-size: 30px;
+            font-weight: bold;
+            letter-spacing: 4px;
+            color: #7ee6a1;
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <h1>Grand Prix</h1>
+    <p>Administrator Dashboard</p>
+
+    <input
+        type="email"
+        id="email"
+        placeholder="Student university email"
+    >
+
+    <button id="generateButton" onclick="generateCode()">
+        Generate Activation Code
+    </button>
+
+    <div id="result"></div>
+
+</div>
+
+<script>
+
+async function generateCode() {
+
+    const email = document.getElementById("email").value.trim();
+    const result = document.getElementById("result");
+    const button = document.getElementById("generateButton");
+
+    if (!email) {
+        result.innerText = "Please enter a university email.";
+        return;
+    }
+
+    button.disabled = true;
+    button.innerText = "Generating...";
+    result.innerText = "";
+
+    try {
+
+        const response = await fetch("/admin/activation", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+                studentEmail: email
+            })
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            result.innerText = data.message || "Request failed.";
+            return;
+        }
+
+        result.innerHTML = `
+            <p>${data.message}</p>
+            <div id="code">${data.code}</div>
+            <p>Expires in ${data.expiresInMinutes} minutes.</p>
+        `;
+
+    }
+    catch (error) {
+        result.innerText = "Could not contact the server.";
+    }
+    finally {
+        button.disabled = false;
+        button.innerText = "Generate Activation Code";
+    }
+}
+
+</script>
+
+</body>
+</html>

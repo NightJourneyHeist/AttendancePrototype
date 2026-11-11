@@ -1,101 +1,196 @@
+using GrandPrix.Server.Admin;
+
 var builder = WebApplication.CreateBuilder(args);
-
-//specifies the port used
-builder.WebHost.UseUrls("http://0.0.0.0:5000");
-
 var app = builder.Build();
 
-// 1. Prompt the user for startup configurations in the console
-Console.Write("Enter the database file name (e.g., 'Control & computers'): ");
-string ClassName = Console.ReadLine()?.Trim();
-if (string.IsNullOrEmpty(ClassName)) ClassName = "UnnamedClass";
-ClassName = ClassName.Replace("[", "").Replace("]", "");
-string dbFileName = $"{ClassName}.attendance";
+// --------------------------------------------------
+// 1. DATABASE INITIALIZATION
+// --------------------------------------------------
 
-// 2. Pass inputs to the Database Manager
-DatabaseManager.InitializeDatabase(dbFileName, ClassName);
-DatabaseManager.SeedNamesIfNeeded(dbFileName);
+string masterDbFile = Path.Combine(
+    builder.Environment.ContentRootPath,
+    "Master.db"
+);
 
-// 3. API Endpoint
-//handles updating the attendance status, to update attendance, send something like this "/attendance?number=3"
-app.MapGet("/attendance", async (int? number) =>
+string attendanceDbFile = Path.Combine(
+    builder.Environment.ContentRootPath,
+    "Attendance.db"
+);
+
+DatabaseManager.InitializeMasterDatabase(masterDbFile);
+DatabaseManager.InitializeAttendanceDatabase(attendanceDbFile);
+
+
+// --------------------------------------------------
+// 2. STUDENT REGISTRATION
+// --------------------------------------------------
+
+// Phone sends:
+// {
+//     "studentName": "Student Name",
+//     "studentEmail": "student@university.edu",
+//     "activationCode": "123456789"
+// }
+
+app.MapPost("/register", async (RegistrationRequest request) =>
 {
-    if (number == null)
-        return Results.BadRequest(new { Error = "Missing parameter", Details = "The 'number' query parameter is required." });
-
-    Console.WriteLine($"[LAPTOP] Received attendance: {studentData.StudentId}");
-
-    // pathing setup to update the attendance list
-    string filePath = Path.Combine(AppContext.BaseDirectory,"Attendance.txt");
-
-    try
+    if (string.IsNullOrWhiteSpace(request.StudentName) ||
+        string.IsNullOrWhiteSpace(request.StudentEmail) ||
+        string.IsNullOrWhiteSpace(request.ActivationCode))
     {
-        bool UpdateAttendance = await DatabaseManager.UpdateAttendanceAsync(dbFileName, ClassName, number.Value);
+        return Results.BadRequest(new
+        {
+            message = "Please provide your name, email, and activation code."
+        });
+    }
 
-        if (UpdateAttendance)
-        {
-            return Results.Content("AU"); // Attendance Updated
-        }
-        else
-        {
-            return Results.NotFound(new { Error = "Not Found", Details = $"Student number {number.Value} does not exist." });
-        }
-    }
-    catch (Exception ex)
+    var result = await DatabaseManager.ActivateStudentAsync(
+        masterDbFile,
+        request.StudentName,
+        request.StudentEmail,
+        request.ActivationCode
+    );
+
+    if (!result.Success)
     {
-        return Results.Json(new { Error = "Database Error", Message = ex.Message }, statusCode: 500);
+        return Results.BadRequest(new
+        {
+            message = result.Message
+        });
     }
+
+    // Return the permanent token ONCE.
+    // The phone must save it securely.
+
+    return Results.Ok(new
+    {
+        message = result.Message,
+        studentId = result.StudentId,
+        token = result.Token
+    });
 });
 
 
-//handles checking and sending back the attendance status, to ask for attendance, send something like this "/status?number=3"
-app.MapGet("/status", async (int? number) =>
+// --------------------------------------------------
+// 3. ATTENDANCE SUBMISSION
+// --------------------------------------------------
+
+// Phone sends its permanent token through:
+// Authorization: Bearer <token>
+
+app.MapPost("/attendance", async (HttpRequest request) =>
 {
-    if (number == null)
+    if (!TryGetBearerToken(request, out string token))
     {
-        return Results.BadRequest(new { Error = "Missing parameter", Details = "The 'number' query parameter is required." });
+        return Results.Unauthorized();
     }
 
-    try
+    // Identify the student using their token.
+    int? studentId = await DatabaseManager.GetStudentByTokenAsync(
+        masterDbFile,
+        token
+    );
+
+    if (studentId == null)
     {
-        int? status = await DatabaseManager.GetAttendanceStatusAsync(dbFileName, ClassName, number.Value);
-
-        if (status != null)
-        {
-            return Results.Ok(new { Number = number.Value, CheckedIn = status.Value == 1 });
-        }
-        else
-        {
-            return Results.NotFound(new { Error = "Not Found", Details = $"Student number {number.Value} does not exist." });
-        }
+        return Results.Unauthorized();
     }
-    catch (Exception ex)
+
+    // Record attendance using the identified StudentID.
+    await DatabaseManager.RecordAttendanceAsync(
+        attendanceDbFile,
+        studentId.Value
+    );
+
+    return Results.Ok(new
     {
-        return Results.Json(new { Error = "Database Error", Message = ex.Message }, statusCode: 500);
-    }
-    // extract studentdata from the post request
-    string logEntry = $"StudentID: {studentData.StudentId}{Environment.NewLine}";
-    
-    await File.AppendAllTextAsync(filePath, logEntry);
-
-    Console.WriteLine($"[LAPTOP] Saved to: {filePath}");
-
-    // add the student to the attendance list
-    return Results.Ok($"Welcome {studentData.StudentId}!");
-    
+        message = "Attendance recorded successfully."
+    });
 });
 
-app.MapGet("/attendance", async (string studentId) =>
+
+// --------------------------------------------------
+// 4. ATTENDANCE CHECK
+// --------------------------------------------------
+
+// Phone sends its permanent token through:
+// Authorization: Bearer <token>
+
+app.MapGet("/attendance", async (HttpRequest request) =>
 {
-    // where to find the stuff
-    string filePath = Path.Combine(AppContext.BaseDirectory,"Attendance.txt");
+    if (!TryGetBearerToken(request, out string token))
+    {
+        return Results.Unauthorized();
+    }
 
-    if (!File.Exists(filePath))
-        return Results.Ok(new { signedIn = false });
-    string[] records = await File.ReadAllLinesAsync(filePath);
-    bool signedIn = records.Contains($"StudentID: {studentId}");
+    // Identify the student using their token.
+    int? studentId = await DatabaseManager.GetStudentByTokenAsync(
+        masterDbFile,
+        token
+    );
 
-    return Results.Ok(new {signedIn});
-}); 
+    if (studentId == null)
+    {
+        return Results.Unauthorized();
+    }
+
+    // Check only that student's attendance.
+    bool isPresent = await DatabaseManager.GetAttendanceStatusAsync(
+        attendanceDbFile,
+        studentId.Value
+    );
+
+    return Results.Ok(new
+    {
+        signedIn = isPresent
+    });
+});
+
+
+// --------------------------------------------------
+// 5. TOKEN EXTRACTION
+// --------------------------------------------------
+
+// Extracts the permanent token from the Authorization header.
+
+bool TryGetBearerToken(HttpRequest request, out string token)
+{
+    token = string.Empty;
+
+    string authorization = request.Headers.Authorization.ToString();
+
+    if (!authorization.StartsWith(
+        "Bearer ",
+        StringComparison.OrdinalIgnoreCase))
+    {
+        return false;
+    }
+
+    token = authorization.Substring(7).Trim();
+
+    return !string.IsNullOrWhiteSpace(token);
+}
+
+
+// --------------------------------------------------
+// 6. START SERVER
+// --------------------------------------------------
+
+
+// ADMIN DASHBOARD
+app.MapAdminEndpoints(masterDbFile);
+app.MapAdminDatabaseEndpoints(masterDbFile, attendanceDbFile);
+
 
 app.Run("http://0.0.0.0:5134");
+
+
+// --------------------------------------------------
+// REQUEST MODELS
+// --------------------------------------------------
+
+public record RegistrationRequest(
+    string StudentName,
+    string StudentEmail,
+    string ActivationCode
+);

@@ -1,0 +1,46 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:vm="using:GrandPrix.ViewModels"
+             mc:Ignorable="d"
+             d:DesignWidth="400"
+             d:DesignHeight="600"
+             x:Class="GrandPrix.Views.AttendanceView"
+             x:DataType="vm:AttendanceViewModel">
+
+    <StackPanel Spacing="18"
+                Margin="25"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                MaxWidth="350">
+
+        <TextBlock Text="Grand Prix"
+                   FontSize="30"
+                   FontWeight="Bold"
+                   HorizontalAlignment="Center"/>
+
+        <TextBlock Text="Attendance Dashboard"
+                   FontSize="18"
+                   HorizontalAlignment="Center"/>
+
+        <!-- Attendance status -->
+        <TextBlock Text="{Binding StatusMessage}"
+                   TextWrapping="Wrap"
+                   TextAlignment="Center"
+                   HorizontalAlignment="Center"/>
+
+        <!-- Submit attendance -->
+        <Button Content="Submit Attendance"
+                Command="{Binding SubmitAttendanceCommand}"
+                HorizontalAlignment="Stretch"
+                Padding="12"/>
+
+        <!-- Check attendance -->
+        <Button Content="Check Attendance"
+                Command="{Binding CheckAttendanceCommand}"
+                HorizontalAlignment="Stretch"
+                Padding="12"/>
+
+    </StackPanel>
+</UserControl>
