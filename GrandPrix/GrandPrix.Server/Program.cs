@@ -17,6 +17,9 @@ string attendanceDbFile = Path.Combine(
     "Attendance.db"
 );
 
+Console.WriteLine($"[DATABASE] Master DB: {Path.GetFullPath(masterDbFile)}");
+Console.WriteLine($"[DATABASE] Attendance DB: {Path.GetFullPath(attendanceDbFile)}");
+
 DatabaseManager.InitializeMasterDatabase(masterDbFile);
 DatabaseManager.InitializeAttendanceDatabase(attendanceDbFile);
 
@@ -50,6 +53,18 @@ app.MapPost("/register", async (RegistrationRequest request) =>
         request.StudentEmail,
         request.ActivationCode
     );
+
+        Console.WriteLine(
+            $"[REGISTER] Success: {result.Success}"
+        );
+
+        Console.WriteLine(
+            $"[REGISTER] Message: {result.Message}"
+        );
+
+        Console.WriteLine(
+            $"[REGISTER] Student ID: {result.StudentId}"
+        );
 
     if (!result.Success)
     {

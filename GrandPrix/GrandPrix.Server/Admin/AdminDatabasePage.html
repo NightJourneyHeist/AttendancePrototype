@@ -55,6 +55,27 @@
             opacity: 0.5;
         }
 
+        .danger {
+            background: #c44545;
+        }
+
+        .reset-section {
+            margin-top: 30px;
+            padding: 20px;
+            background: #303b4d;
+            border-radius: 10px;
+        }
+
+        input {
+            box-sizing: border-box;
+            width: 100%;
+            padding: 12px;
+            margin: 10px 0;
+            border-radius: 7px;
+            border: none;
+            font-size: 15px;
+        }
+
         #result {
             margin: 15px 0;
             color: #7ee6a1;
@@ -92,6 +113,11 @@
         a {
             color: #8caaff;
         }
+
+        .navigation {
+            text-align: center;
+            margin-top: 25px;
+        }
     </style>
 </head>
 
@@ -103,27 +129,44 @@
     <h2>Database Management</h2>
 
     <p>
-        Initialize the databases, import the approved student roster,
-        and inspect student registration and attendance.
+        Import the approved student roster and inspect registration
+        and attendance records.
     </p>
 
     <div class="actions">
-
-        <button onclick="initializeDatabase()">
-            Initialize Databases
-        </button>
 
         <button onclick="importRoster()">
             Import Student CSV
         </button>
 
-        <button onclick="loadStudents()">
-            Refresh Database View
+        <button class="danger" onclick="resetAll()">
+            Reset All Accounts & Attendance
         </button>
 
     </div>
 
-    <div id="result"></div>
+    <div class="reset-section">
+
+        <h2>Reset Individual Student</h2>
+
+        <p>
+            Enter the student's university email to revoke their token,
+            deactivate their account, and clear their attendance record.
+        </p>
+
+        <input
+            type="email"
+            id="studentEmail"
+            placeholder="Student university email"
+        >
+
+        <button class="danger" onclick="resetStudent()">
+            Reset Student Account
+        </button>
+
+    </div>
+
+    <div id="result">Loading database...</div>
 
     <h2>Student Records</h2>
 
@@ -144,7 +187,7 @@
 
             <tbody id="studentTable">
                 <tr>
-                    <td colspan="6">Click Refresh Database View.</td>
+                    <td colspan="6">Loading...</td>
                 </tr>
             </tbody>
 
@@ -152,9 +195,9 @@
 
     </div>
 
-    <p>
-        <a href="/admin">Return to Activation Dashboard</a>
-    </p>
+    <div class="navigation">
+        <a href="/admin">← Return to Activation Dashboard</a>
+    </div>
 
 </div>
 
@@ -162,30 +205,6 @@
 
 const result = document.getElementById("result");
 const table = document.getElementById("studentTable");
-
-
-async function initializeDatabase() {
-
-    result.innerText = "Initializing databases...";
-
-    try {
-
-        const response = await fetch("/admin/database/initialize", {
-            method: "POST"
-        });
-
-        const data = await response.json();
-
-        result.innerText = data.message;
-
-        if (response.ok)
-            await loadStudents();
-
-    }
-    catch {
-        result.innerText = "Could not contact the server.";
-    }
-}
 
 
 async function importRoster() {
@@ -212,13 +231,105 @@ async function importRoster() {
 }
 
 
-async function loadStudents() {
+async function resetAll() {
 
-    result.innerText = "Loading student records...";
+    const confirmed = confirm(
+        "WARNING!\n\n" +
+        "This will deactivate ALL student accounts, invalidate their tokens, " +
+        "and delete ALL attendance records.\n\n" +
+        "The student roster will NOT be deleted.\n\n" +
+        "Are you sure?"
+    );
+
+    if (!confirmed)
+        return;
+
+    result.innerText = "Resetting all accounts and attendance...";
 
     try {
 
-        const response = await fetch("/admin/database/students");
+        const response = await fetch("/admin/database/reset-all", {
+            method: "POST"
+        });
+
+        const data = await response.json();
+
+        result.innerText = data.message;
+
+        if (response.ok)
+            await loadStudents();
+
+    }
+    catch {
+        result.innerText = "Could not contact the server.";
+    }
+}
+
+
+async function resetStudent() {
+
+    const email = document
+        .getElementById("studentEmail")
+        .value
+        .trim();
+
+    if (!email) {
+        result.innerText = "Please enter a university email.";
+        return;
+    }
+
+    const confirmed = confirm(
+        `Reset the account belonging to ${email}?\n\n` +
+        "Their token will be invalidated and their attendance record cleared."
+    );
+
+    if (!confirmed)
+        return;
+
+    result.innerText = "Resetting student account...";
+
+    try {
+
+        const response = await fetch("/admin/database/reset-student", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+                studentEmail: email
+            })
+        });
+
+        const data = await response.json();
+
+        result.innerText = data.message;
+
+        if (response.ok) {
+            document.getElementById("studentEmail").value = "";
+            await loadStudents();
+        }
+
+    }
+    catch {
+        result.innerText = "Could not contact the server.";
+    }
+}
+
+
+let isLoadingStudents = false;
+
+async function loadStudents() {
+
+    if (isLoadingStudents)
+        return;
+
+    isLoadingStudents = true;
+
+    try {
+
+        const response = await fetch("/admin/database/students", {
+            cache: "no-store"
+        });
 
         const data = await response.json();
 
@@ -267,6 +378,9 @@ async function loadStudents() {
     catch {
         result.innerText = "Could not contact the server.";
     }
+    finally {
+        isLoadingStudents = false;
+    }
 }
 
 
@@ -280,6 +394,13 @@ function escapeHtml(value) {
         "'": "&#39;"
     })[character]);
 }
+
+
+// Load records when the page opens.
+document.addEventListener("DOMContentLoaded", loadStudents);
+
+// Refresh automatically every five seconds.
+setInterval(loadStudents, 5000);
 
 </script>
 

@@ -1,6 +1,9 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
+using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Net;
 
 namespace GrandPrix.Server.Admin;
@@ -12,7 +15,7 @@ public static class AdminDatabaseDashboard
         string masterDbFile,
         string attendanceDbFile)
     {
-        // 1. Display the database dashboard.
+        // Display the database dashboard.
         app.MapGet("/admin/database", (HttpContext context) =>
         {
             if (!IsLocalRequest(context))
@@ -34,33 +37,7 @@ public static class AdminDatabaseDashboard
         });
 
 
-        // 2. Initialize both database schemas.
-        app.MapPost("/admin/database/initialize", (HttpContext context) =>
-        {
-            if (!IsLocalRequest(context))
-                return Results.StatusCode(403);
-
-            try
-            {
-                DatabaseManager.InitializeMasterDatabase(masterDbFile);
-                DatabaseManager.InitializeAttendanceDatabase(attendanceDbFile);
-
-                return Results.Ok(new
-                {
-                    message = "Both databases initialized successfully."
-                });
-            }
-            catch (Exception ex)
-            {
-                return Results.BadRequest(new
-                {
-                    message = ex.Message
-                });
-            }
-        });
-
-
-        // 3. Import the approved student roster from CSV.
+        // Import the approved student roster from CSV.
         app.MapPost("/admin/database/import", async (HttpContext context) =>
         {
             if (!IsLocalRequest(context))
@@ -101,7 +78,188 @@ public static class AdminDatabaseDashboard
         });
 
 
-        // 4. Retrieve student and attendance information.
+        // Reset ALL student accounts and attendance records.
+        // The approved student roster is preserved.
+        app.MapPost("/admin/database/reset-all", async (HttpContext context) =>
+        {
+            if (!IsLocalRequest(context))
+                return Results.StatusCode(403);
+
+            try
+            {
+                using var connection = CreateAdminConnection(masterDbFile);
+
+                await connection.OpenAsync();
+
+                await AttachAttendanceDatabaseAsync(
+                    connection,
+                    attendanceDbFile
+                );
+
+                using var transaction = connection.BeginTransaction();
+
+                // Deactivate every student and invalidate credentials.
+                using var masterCommand = connection.CreateCommand();
+
+                masterCommand.Transaction = transaction;
+
+                masterCommand.CommandText = @"
+                    UPDATE Students
+                    SET
+                        IsActivated = 0,
+                        ActivationCodeHash = NULL,
+                        ActivationCodeExpiresUtc = NULL,
+                        TokenHash = NULL,
+                        RegisteredAtUtc = NULL;
+                ";
+
+                int affectedStudents =
+                    await masterCommand.ExecuteNonQueryAsync();
+
+                // Clear all attendance records.
+                using var attendanceCommand = connection.CreateCommand();
+
+                attendanceCommand.Transaction = transaction;
+
+                attendanceCommand.CommandText = @"
+                    DELETE FROM attendance.AttendanceList;
+                ";
+
+                await attendanceCommand.ExecuteNonQueryAsync();
+
+                transaction.Commit();
+
+                return Results.Ok(new
+                {
+                    message = $"Full reset completed. {affectedStudents} student accounts were reset and all attendance records were cleared."
+                });
+            }
+            catch (Exception ex)
+            {
+                return Results.BadRequest(new
+                {
+                    message = ex.Message
+                });
+            }
+        });
+
+
+        // Reset one student's account using their university email.
+        app.MapPost("/admin/database/reset-student", async (
+            HttpContext context,
+            ResetStudentRequest request) =>
+        {
+            if (!IsLocalRequest(context))
+                return Results.StatusCode(403);
+
+            if (string.IsNullOrWhiteSpace(request.StudentEmail))
+            {
+                return Results.BadRequest(new
+                {
+                    message = "Please enter the student's university email."
+                });
+            }
+
+            try
+            {
+                using var connection = CreateAdminConnection(masterDbFile);
+
+                await connection.OpenAsync();
+
+                await AttachAttendanceDatabaseAsync(
+                    connection,
+                    attendanceDbFile
+                );
+
+                using var transaction = connection.BeginTransaction();
+
+                // Find the student.
+                using var findCommand = connection.CreateCommand();
+
+                findCommand.Transaction = transaction;
+
+                findCommand.CommandText = @"
+                    SELECT StudentID
+                    FROM Students
+                    WHERE Email = $email COLLATE NOCASE;
+                ";
+
+                findCommand.Parameters.AddWithValue(
+                    "$email",
+                    request.StudentEmail.Trim()
+                );
+
+                object? studentResult =
+                    await findCommand.ExecuteScalarAsync();
+
+                if (studentResult == null)
+                {
+                    return Results.NotFound(new
+                    {
+                        message = "No student with that email was found."
+                    });
+                }
+
+                int studentId = Convert.ToInt32(studentResult);
+
+                // Revoke the token and reset registration.
+                using var resetCommand = connection.CreateCommand();
+
+                resetCommand.Transaction = transaction;
+
+                resetCommand.CommandText = @"
+                    UPDATE Students
+                    SET
+                        IsActivated = 0,
+                        ActivationCodeHash = NULL,
+                        ActivationCodeExpiresUtc = NULL,
+                        TokenHash = NULL,
+                        RegisteredAtUtc = NULL
+                    WHERE StudentID = $studentId;
+                ";
+
+                resetCommand.Parameters.AddWithValue(
+                    "$studentId",
+                    studentId
+                );
+
+                await resetCommand.ExecuteNonQueryAsync();
+
+                // Clear this student's attendance record.
+                using var attendanceCommand = connection.CreateCommand();
+
+                attendanceCommand.Transaction = transaction;
+
+                attendanceCommand.CommandText = @"
+                    DELETE FROM attendance.AttendanceList
+                    WHERE StudentID = $studentId;
+                ";
+
+                attendanceCommand.Parameters.AddWithValue(
+                    "$studentId",
+                    studentId
+                );
+
+                await attendanceCommand.ExecuteNonQueryAsync();
+
+                transaction.Commit();
+
+                return Results.Ok(new
+                {
+                    message = $"Account {studentId} has been reset. You can now generate a new activation code."
+                });
+            }
+            catch (Exception ex)
+            {
+                return Results.BadRequest(new
+                {
+                    message = ex.Message
+                });
+            }
+        });
+
+
+        // Retrieve student and attendance information.
         app.MapGet("/admin/database/students", async (HttpContext context) =>
         {
             if (!IsLocalRequest(context))
@@ -111,29 +269,15 @@ public static class AdminDatabaseDashboard
             {
                 var students = new List<DatabaseStudentRow>();
 
-                // Connect to Master.db.
-                using var connection = new SqliteConnection(
-                    $"Data Source={masterDbFile}"
-                );
+                using var connection = CreateAdminConnection(masterDbFile);
 
                 await connection.OpenAsync();
 
-                // Attach Attendance.db to the same connection.
-                using var attachCommand = connection.CreateCommand();
-
-                attachCommand.CommandText = @"
-                    ATTACH DATABASE $attendanceDbFile AS attendance;
-                ";
-
-                attachCommand.Parameters.AddWithValue(
-                    "$attendanceDbFile",
+                await AttachAttendanceDatabaseAsync(
+                    connection,
                     attendanceDbFile
                 );
 
-                await attachCommand.ExecuteNonQueryAsync();
-
-
-                // Retrieve records from both databases.
                 using var command = connection.CreateCommand();
 
                 command.CommandText = @"
@@ -177,7 +321,39 @@ public static class AdminDatabaseDashboard
     }
 
 
-    // Only allow local requests to access the admin dashboard.
+    // Create a connection without pooling.
+    // This prevents previously attached databases from being reused.
+    private static SqliteConnection CreateAdminConnection(string masterDbFile)
+    {
+        var connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = masterDbFile,
+            Pooling = false
+        }.ToString();
+
+        return new SqliteConnection(connectionString);
+    }
+
+
+    // Attach the Attendance database to the current connection.
+    private static async Task AttachAttendanceDatabaseAsync(
+        SqliteConnection connection,
+        string attendanceDbFile)
+    {
+        using var attachCommand = connection.CreateCommand();
+
+        attachCommand.CommandText =
+            "ATTACH DATABASE $attendanceDbFile AS attendance;";
+
+        attachCommand.Parameters.AddWithValue(
+            "$attendanceDbFile",
+            attendanceDbFile
+        );
+
+        await attachCommand.ExecuteNonQueryAsync();
+    }
+
+
     private static bool IsLocalRequest(HttpContext context)
     {
         var address = context.Connection.RemoteIpAddress;
@@ -187,7 +363,6 @@ public static class AdminDatabaseDashboard
 }
 
 
-// Data returned to the database dashboard.
 public record DatabaseStudentRow(
     int StudentID,
     string Name,
@@ -196,3 +371,5 @@ public record DatabaseStudentRow(
     bool Attended,
     string? RecordedAtUtc
 );
+
+public record ResetStudentRequest(string StudentEmail);

@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using GrandPrix.Services;
 using System;
+using System.Net;
 using System.Threading.Tasks;
 
 namespace GrandPrix.ViewModels;
@@ -10,13 +11,16 @@ public partial class AttendanceViewModel : ViewModelBase
 {
     private readonly AttendanceApiClient _apiClient;
     private readonly SessionService _sessionService;
+    private readonly Func<Task> _onInvalidSession;
 
     public AttendanceViewModel(
         AttendanceApiClient apiClient,
-        SessionService sessionService)
+        SessionService sessionService,
+        Func<Task> onInvalidSession)
     {
         _apiClient = apiClient;
         _sessionService = sessionService;
+        _onInvalidSession = onInvalidSession;
     }
 
     [ObservableProperty]
@@ -28,10 +32,6 @@ public partial class AttendanceViewModel : ViewModelBase
     [ObservableProperty]
     public partial bool IsBusy { get; set; }
 
-
-    // ------------------------------------------
-    // SUBMIT ATTENDANCE
-    // ------------------------------------------
 
     [RelayCommand]
     private async Task SubmitAttendanceAsync()
@@ -45,7 +45,7 @@ public partial class AttendanceViewModel : ViewModelBase
 
             if (string.IsNullOrWhiteSpace(token))
             {
-                StatusMessage = "No registered session found.";
+                await _onInvalidSession();
                 return;
             }
 
@@ -53,13 +53,18 @@ public partial class AttendanceViewModel : ViewModelBase
                 await _apiClient.SubmitAttendanceAsync(token);
 
             StatusMessage = result.Message;
-
-            // Update the displayed status after submission.
             IsPresent = true;
         }
         catch (ApiException ex)
         {
-            StatusMessage = ex.Message;
+            if (ex.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                await HandleInvalidSessionAsync();
+            }
+            else
+            {
+                StatusMessage = ex.Message;
+            }
         }
         catch (Exception ex)
         {
@@ -71,10 +76,6 @@ public partial class AttendanceViewModel : ViewModelBase
         }
     }
 
-
-    // ------------------------------------------
-    // CHECK ATTENDANCE
-    // ------------------------------------------
 
     [RelayCommand]
     private async Task CheckAttendanceAsync()
@@ -88,7 +89,7 @@ public partial class AttendanceViewModel : ViewModelBase
 
             if (string.IsNullOrWhiteSpace(token))
             {
-                StatusMessage = "No registered session found.";
+                await _onInvalidSession();
                 return;
             }
 
@@ -103,15 +104,30 @@ public partial class AttendanceViewModel : ViewModelBase
         }
         catch (ApiException ex)
         {
-            StatusMessage = ex.Message;
+            if (ex.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                await HandleInvalidSessionAsync();
+            }
+            else
+            {
+                StatusMessage = ex.Message;
+            }
         }
         catch (Exception ex)
         {
-            StatusMessage = $"Check failed: Something went wrong. . .{ex.Message}";
+            StatusMessage = $"Check failed: {ex.Message}";
         }
         finally
         {
             IsBusy = false;
         }
+    }
+
+
+    private async Task HandleInvalidSessionAsync()
+    {
+        StatusMessage = "Your account session is no longer valid. Returning to registration...";
+
+        await _onInvalidSession();
     }
 }

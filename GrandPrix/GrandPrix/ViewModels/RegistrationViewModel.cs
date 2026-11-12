@@ -11,6 +11,9 @@ public partial class RegistrationViewModel : ViewModelBase
     private readonly AttendanceApiClient _apiClient;
     private readonly SessionService _sessionService;
 
+    // Notifies MainViewModel that registration succeeded.
+    public event Action? RegistrationCompleted;
+
     public RegistrationViewModel(
         AttendanceApiClient apiClient,
         SessionService sessionService)
@@ -37,7 +40,6 @@ public partial class RegistrationViewModel : ViewModelBase
     [ObservableProperty]
     public partial bool IsBusy { get; set; }
 
-
     [RelayCommand]
     private async Task RegisterAsync()
     {
@@ -60,11 +62,13 @@ public partial class RegistrationViewModel : ViewModelBase
                 ActivationCode
             );
 
-            // Save the permanent token for future requests.
             await _sessionService.SaveTokenAsync(result.Token);
 
             StudentId = result.StudentId;
             StatusMessage = result.Message;
+
+            // Only navigate after registration and token storage succeed.
+            RegistrationCompleted?.Invoke();
         }
         catch (ApiException ex)
         {

@@ -49,6 +49,7 @@
             border-radius: 7px;
             font-size: 16px;
             cursor: pointer;
+            margin-top: 10px;
         }
 
         button:disabled { opacity: 0.5; }
@@ -63,6 +64,14 @@
             font-weight: bold;
             letter-spacing: 4px;
             color: #7ee6a1;
+        }
+
+        .navigation {
+            margin-top: 25px;
+        }
+
+        a {
+            color: #8caaff;
         }
     </style>
 </head>
@@ -85,6 +94,10 @@
     </button>
 
     <div id="result"></div>
+
+    <div class="navigation">
+        <a href="/admin/database">Open Database Management →</a>
+    </div>
 
 </div>
 
@@ -131,7 +144,7 @@ async function generateCode() {
         `;
 
     }
-    catch (error) {
+    catch {
         result.innerText = "Could not contact the server.";
     }
     finally {

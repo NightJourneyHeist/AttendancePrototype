@@ -1,25 +1,47 @@
+using System;
+using System.IO;
 using System.Threading.Tasks;
 
 namespace GrandPrix.Services;
 
 public class InMemoryTokenStorage : ISecureTokenStorage
 {
-    private static string? _token;
+    private readonly string _filePath;
 
-    public Task<string?> GetTokenAsync()
+    public InMemoryTokenStorage()
     {
-        return Task.FromResult(_token);
+        string folder = Environment.GetFolderPath(
+            Environment.SpecialFolder.LocalApplicationData
+        );
+
+        _filePath = Path.Combine(folder, "student_token.txt");
     }
 
-    public Task SaveTokenAsync(string token)
+    public async Task<string?> GetTokenAsync()
     {
-        _token = token;
-        return Task.CompletedTask;
+        if (!File.Exists(_filePath))
+            return null;
+
+        string token = await File.ReadAllTextAsync(_filePath);
+
+        return string.IsNullOrWhiteSpace(token) ? null : token;
+    }
+
+    public async Task SaveTokenAsync(string token)
+    {
+        string? folder = Path.GetDirectoryName(_filePath);
+
+        if (!string.IsNullOrEmpty(folder))
+            Directory.CreateDirectory(folder);
+
+        await File.WriteAllTextAsync(_filePath, token);
     }
 
     public Task ClearTokenAsync()
     {
-        _token = null;
+        if (File.Exists(_filePath))
+            File.Delete(_filePath);
+
         return Task.CompletedTask;
     }
 }
