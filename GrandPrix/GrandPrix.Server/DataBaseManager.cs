@@ -12,7 +12,6 @@ public static class DatabaseManager
     // MASTER DATABASE
     // ==========================================
 
-    // Creates the database responsible for student identification.
     public static void InitializeMasterDatabase(string dbFileName)
     {
         using var connection = new SqliteConnection($"Data Source={dbFileName}");
@@ -31,21 +30,32 @@ public static class DatabaseManager
                 IsActivated INTEGER NOT NULL DEFAULT 0,
                 RegisteredAtUtc TEXT
             );
+
+            CREATE TABLE IF NOT EXISTS ClassroomOtp (
+                Id INTEGER PRIMARY KEY CHECK (Id = 1),
+                OtpHash TEXT NOT NULL,
+                IssuedAtUtc TEXT NOT NULL,
+                ExpiresAtUtc TEXT NOT NULL
+            );
         ";
 
         command.ExecuteNonQuery();
     }
 
 
-    // Imports the pre-approved student roster from a CSV file.
-    // Expected format: StudentID,Name,Email
-    // Existing students are not overwritten.
+    // ==========================================
+    // STUDENT ROSTER
+    // ==========================================
+
     public static async Task<int> ImportStudentRosterAsync(
         string dbFileName,
         string csvFilePath)
     {
         if (!File.Exists(csvFilePath))
-            throw new FileNotFoundException("Student roster file not found.", csvFilePath);
+            throw new FileNotFoundException(
+                "Student roster file not found.",
+                csvFilePath
+            );
 
         using var connection = new SqliteConnection($"Data Source={dbFileName}");
         await connection.OpenAsync();
@@ -61,7 +71,6 @@ public static class DatabaseManager
 
             string[] parts = line.Split(',', 3);
 
-            // Skip the header or malformed rows.
             if (parts.Length != 3 ||
                 !int.TryParse(parts[0].Trim(), out int studentId))
             {
@@ -100,9 +109,10 @@ public static class DatabaseManager
     }
 
 
-    // Lecturer generates an activation code for an existing student.
-    // Returns the original code so it can be given to the student in person.
-    // Returns null if the student doesn't exist or is already activated.
+    // ==========================================
+    // STUDENT ACTIVATION
+    // ==========================================
+
     public static async Task<string?> IssueActivationCodeAsync(
         string dbFileName,
         string studentEmail)
@@ -119,14 +129,15 @@ public static class DatabaseManager
         ";
 
         checkCommand.Parameters.AddWithValue(
-            "$email", studentEmail.Trim().ToLowerInvariant());
+            "$email",
+            studentEmail.Trim().ToLowerInvariant()
+        );
 
         var result = await checkCommand.ExecuteScalarAsync();
 
         if (result == null || Convert.ToInt32(result) == 1)
             return null;
 
-        // Generate a nine-digit activation code.
         string activationCode =
             RandomNumberGenerator.GetInt32(0, 1_000_000_000).ToString("D9");
 
@@ -148,7 +159,9 @@ public static class DatabaseManager
         updateCommand.Parameters.AddWithValue("$hash", codeHash);
         updateCommand.Parameters.AddWithValue("$expiry", expiryTime);
         updateCommand.Parameters.AddWithValue(
-            "$email", studentEmail.Trim().ToLowerInvariant());
+            "$email",
+            studentEmail.Trim().ToLowerInvariant()
+        );
 
         int rowsAffected = await updateCommand.ExecuteNonQueryAsync();
 
@@ -156,7 +169,6 @@ public static class DatabaseManager
     }
 
 
-    // Activates a student account and issues its permanent token.
     public static async Task<RegistrationResult> ActivateStudentAsync(
         string dbFileName,
         string studentName,
@@ -180,7 +192,9 @@ public static class DatabaseManager
         ";
 
         command.Parameters.AddWithValue(
-            "$email", studentEmail.Trim().ToLowerInvariant());
+            "$email",
+            studentEmail.Trim().ToLowerInvariant()
+        );
 
         command.Parameters.AddWithValue("$name", studentName.Trim());
 
@@ -194,7 +208,9 @@ public static class DatabaseManager
             if (!await reader.ReadAsync())
             {
                 return new RegistrationResult(
-                    false, "Student not found in the approved roster.");
+                    false,
+                    "Student not found in the approved roster."
+                );
             }
 
             studentId = reader.GetInt32(0);
@@ -212,14 +228,18 @@ public static class DatabaseManager
         if (isActivated == 1)
         {
             return new RegistrationResult(
-                false, "This student is already registered.");
+                false,
+                "This student is already registered."
+            );
         }
 
         if (string.IsNullOrEmpty(storedCodeHash) ||
             string.IsNullOrEmpty(expiryTime))
         {
             return new RegistrationResult(
-                false, "No activation code has been issued.");
+                false,
+                "No activation code has been issued."
+            );
         }
 
         if (!DateTimeOffset.TryParse(
@@ -230,7 +250,9 @@ public static class DatabaseManager
             DateTimeOffset.UtcNow > expiresAt)
         {
             return new RegistrationResult(
-                false, "Activation code has expired.");
+                false,
+                "Activation code has expired."
+            );
         }
 
         string submittedCodeHash = HashSecret(activationCode);
@@ -240,10 +262,11 @@ public static class DatabaseManager
                 Encoding.UTF8.GetBytes(submittedCodeHash)))
         {
             return new RegistrationResult(
-                false, "Incorrect activation code.");
+                false,
+                "Incorrect activation code."
+            );
         }
 
-        // Generate the permanent token.
         string token = CreateStudentToken();
         string tokenHash = HashSecret(token);
 
@@ -263,7 +286,9 @@ public static class DatabaseManager
 
         updateCommand.Parameters.AddWithValue("$token", tokenHash);
         updateCommand.Parameters.AddWithValue(
-            "$registered", DateTimeOffset.UtcNow.ToString("O"));
+            "$registered",
+            DateTimeOffset.UtcNow.ToString("O")
+        );
         updateCommand.Parameters.AddWithValue("$id", studentId);
 
         int rowsAffected = await updateCommand.ExecuteNonQueryAsync();
@@ -271,20 +296,26 @@ public static class DatabaseManager
         if (rowsAffected == 0)
         {
             return new RegistrationResult(
-                false, "Account activation failed.");
+                false,
+                "Account activation failed."
+            );
         }
 
         transaction.Commit();
 
-        // The original token is returned once to the phone.
-        // Only its hash is stored in the Master DB.
         return new RegistrationResult(
-            true, "Registration successful.", studentId, token);
+            true,
+            "Registration successful.",
+            studentId,
+            token
+        );
     }
 
 
-    // Finds the student associated with a permanent token.
-    // Returns null if the token is invalid.
+    // ==========================================
+    // STUDENT TOKEN VALIDATION
+    // ==========================================
+
     public static async Task<int?> GetStudentByTokenAsync(
         string dbFileName,
         string studentToken)
@@ -312,10 +343,127 @@ public static class DatabaseManager
 
 
     // ==========================================
+    // CLASSROOM OTP
+    // ==========================================
+
+    // Generates a new six-digit classroom OTP.
+    // The previous OTP is replaced immediately.
+    // Valid for five minutes.
+
+    public static async Task<string?> IssueClassroomOtpAsync(
+        string dbFileName)
+    {
+        using var connection = new SqliteConnection($"Data Source={dbFileName}");
+        await connection.OpenAsync();
+
+        string otp = RandomNumberGenerator
+            .GetInt32(0, 1_000_000)
+            .ToString("D6");
+
+        string otpHash = HashSecret(otp);
+
+        DateTimeOffset issuedAt = DateTimeOffset.UtcNow;
+        DateTimeOffset expiresAt = issuedAt.AddMinutes(5);
+
+        var command = connection.CreateCommand();
+
+        command.CommandText = @"
+            INSERT INTO ClassroomOtp
+                (Id, OtpHash, IssuedAtUtc, ExpiresAtUtc)
+            VALUES
+                (1, $hash, $issued, $expires)
+            ON CONFLICT(Id) DO UPDATE SET
+                OtpHash = excluded.OtpHash,
+                IssuedAtUtc = excluded.IssuedAtUtc,
+                ExpiresAtUtc = excluded.ExpiresAtUtc;
+        ";
+
+        command.Parameters.AddWithValue("$hash", otpHash);
+        command.Parameters.AddWithValue("$issued", issuedAt.ToString("O"));
+        command.Parameters.AddWithValue("$expires", expiresAt.ToString("O"));
+
+        await command.ExecuteNonQueryAsync();
+
+        return otp;
+    }
+
+
+    // Checks whether the submitted classroom OTP is correct
+    // and has not expired.
+
+    public static async Task<OtpValidationResult> ValidateClassroomOtpAsync(
+        string dbFileName,
+        string submittedOtp)
+    {
+        using var connection = new SqliteConnection($"Data Source={dbFileName}");
+        await connection.OpenAsync();
+
+        var command = connection.CreateCommand();
+
+        command.CommandText = @"
+            SELECT OtpHash, ExpiresAtUtc
+            FROM ClassroomOtp
+            WHERE Id = 1;
+        ";
+
+        using var reader = await command.ExecuteReaderAsync();
+
+        if (!await reader.ReadAsync())
+        {
+            return new OtpValidationResult(
+                false,
+                "No classroom OTP has been issued."
+            );
+        }
+
+        string storedHash = reader.GetString(0);
+        string expiryTime = reader.GetString(1);
+
+        await reader.CloseAsync();
+
+        if (!DateTimeOffset.TryParse(
+                expiryTime,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.None,
+                out DateTimeOffset expiresAt))
+        {
+            return new OtpValidationResult(
+                false,
+                "The classroom OTP is invalid."
+            );
+        }
+
+        if (DateTimeOffset.UtcNow >= expiresAt)
+        {
+            return new OtpValidationResult(
+                false,
+                "The classroom OTP has expired. Please ask the lecturer for a new one."
+            );
+        }
+
+        string submittedHash = HashSecret(submittedOtp);
+
+        if (!CryptographicOperations.FixedTimeEquals(
+                Encoding.UTF8.GetBytes(storedHash),
+                Encoding.UTF8.GetBytes(submittedHash)))
+        {
+            return new OtpValidationResult(
+                false,
+                "Incorrect classroom OTP."
+            );
+        }
+
+        return new OtpValidationResult(
+            true,
+            "Classroom OTP accepted."
+        );
+    }
+
+
+    // ==========================================
     // ATTENDANCE DATABASE
     // ==========================================
 
-    // Creates the database responsible for attendance records.
     public static void InitializeAttendanceDatabase(string dbFileName)
     {
         using var connection = new SqliteConnection($"Data Source={dbFileName}");
@@ -336,8 +484,9 @@ public static class DatabaseManager
     }
 
 
-    // Records attendance using the verified StudentID.
-    // Repeated submissions do not overwrite the original attendance time.
+    // Records attendance.
+    // Repeated submissions preserve the original attendance time.
+
     public static async Task<bool> RecordAttendanceAsync(
         string dbFileName,
         int studentId)
@@ -362,7 +511,9 @@ public static class DatabaseManager
 
         command.Parameters.AddWithValue("$id", studentId);
         command.Parameters.AddWithValue(
-            "$time", DateTimeOffset.UtcNow.ToString("O"));
+            "$time",
+            DateTimeOffset.UtcNow.ToString("O")
+        );
 
         int rowsAffected = await command.ExecuteNonQueryAsync();
 
@@ -370,7 +521,8 @@ public static class DatabaseManager
     }
 
 
-    // Returns true if the student attended, false if not.
+    // Checks whether the student has attended.
+
     public static async Task<bool> GetAttendanceStatusAsync(
         string dbFileName,
         int studentId)
@@ -396,7 +548,11 @@ public static class DatabaseManager
         return Convert.ToInt32(result) == 1;
     }
 
-    // in case something goes wrong, here is a way to reset the student's account so they can sign in again
+
+    // ==========================================
+    // STUDENT ACCOUNT RESET
+    // ==========================================
+
     public static async Task<bool> ResetStudentRegistrationAsync(
         string dbFileName,
         int studentId)
@@ -428,7 +584,6 @@ public static class DatabaseManager
     // SECURITY HELPERS
     // ==========================================
 
-    // Generates a permanent token with 128 bits of randomness.
     private static string CreateStudentToken()
     {
         byte[] tokenBytes = RandomNumberGenerator.GetBytes(16);
@@ -437,7 +592,6 @@ public static class DatabaseManager
     }
 
 
-    // Hashes activation codes and permanent tokens before database storage.
     private static string HashSecret(string secret)
     {
         byte[] secretBytes = Encoding.UTF8.GetBytes(secret);
@@ -449,10 +603,18 @@ public static class DatabaseManager
 }
 
 
-// Returned by ActivateStudentAsync.
+// ==========================================
+// RESULT MODELS
+// ==========================================
+
 public record RegistrationResult(
     bool Success,
     string Message,
     int? StudentId = null,
     string? Token = null
+);
+
+public record OtpValidationResult(
+    bool Success,
+    string Message
 );

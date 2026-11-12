@@ -25,18 +25,34 @@
                    HorizontalAlignment="Center"/>
 
         <!-- Attendance status -->
+
         <TextBlock Text="{Binding StatusMessage}"
                    TextWrapping="Wrap"
                    TextAlignment="Center"
                    HorizontalAlignment="Center"/>
 
+        <!-- Classroom OTP -->
+
+        <TextBlock Text="Classroom OTP"
+                   FontWeight="Bold"
+                   HorizontalAlignment="Center"/>
+
+        <TextBox Text="{Binding Otp, Mode=TwoWay}"
+                 PlaceholderText="Enter 6-digit code"
+                 MaxLength="6"
+                 HorizontalContentAlignment="Center"
+                 HorizontalAlignment="Stretch"
+                 FontSize="20"/>
+
         <!-- Submit attendance -->
+
         <Button Content="Submit Attendance"
                 Command="{Binding SubmitAttendanceCommand}"
                 HorizontalAlignment="Stretch"
                 Padding="12"/>
 
         <!-- Check attendance -->
+
         <Button Content="Check Attendance"
                 Command="{Binding CheckAttendanceCommand}"
                 HorizontalAlignment="Stretch"

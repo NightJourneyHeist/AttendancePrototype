@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Routing;
+using System;
+using System.IO;
 using System.Net;
 
 namespace GrandPrix.Server.Admin;
@@ -11,7 +12,10 @@ public static class AdminDashboard
         this WebApplication app,
         string masterDbFile)
     {
-        // Display the dashboard.
+        // ------------------------------------------
+        // ACTIVATION DASHBOARD
+        // ------------------------------------------
+
         app.MapGet("/admin", (HttpContext context) =>
         {
             if (!IsLocalRequest(context))
@@ -32,7 +36,11 @@ public static class AdminDashboard
             );
         });
 
-        // Generate an activation code.
+
+        // ------------------------------------------
+        // GENERATE STUDENT ACTIVATION CODE
+        // ------------------------------------------
+
         app.MapPost("/admin/activation", async (
             HttpContext context,
             ActivationCodeRequest request) =>
@@ -77,9 +85,81 @@ public static class AdminDashboard
                     message = ex.Message
                 });
             }
-            
+        });
+
+
+        // ------------------------------------------
+        // CLASSROOM OTP DASHBOARD
+        // ------------------------------------------
+
+        app.MapGet("/admin/otp", (HttpContext context) =>
+        {
+            if (!IsLocalRequest(context))
+                return Results.StatusCode(403);
+
+            string htmlPath = Path.Combine(
+                app.Environment.ContentRootPath,
+                "Admin",
+                "AdminOtpPage.html"
+            );
+
+            if (!File.Exists(htmlPath))
+                return Results.NotFound("AdminOtpPage.html not found.");
+
+            return Results.Content(
+                File.ReadAllText(htmlPath),
+                "text/html"
+            );
+        });
+
+
+        // ------------------------------------------
+        // ISSUE CLASSROOM OTP
+        // ------------------------------------------
+
+        app.MapPost("/admin/otp/issue", async (HttpContext context) =>
+        {
+            if (!IsLocalRequest(context))
+                return Results.StatusCode(403);
+
+            try
+            {
+                string? otp = await DatabaseManager.IssueClassroomOtpAsync(
+                    masterDbFile
+                );
+
+                if (otp == null)
+                {
+                    return Results.Problem(
+                        "Could not generate a classroom OTP."
+                    );
+                }
+
+                DateTimeOffset expiresAtUtc =
+                    DateTimeOffset.UtcNow.AddMinutes(5);
+
+                Console.WriteLine("[OTP] New classroom OTP issued.");
+
+                return Results.Ok(new
+                {
+                    otp,
+                    expiresAtUtc
+                });
+            }
+            catch (Exception ex)
+            {
+                return Results.BadRequest(new
+                {
+                    message = ex.Message
+                });
+            }
         });
     }
+
+
+    // ------------------------------------------
+    // SECURITY
+    // ------------------------------------------
 
     private static bool IsLocalRequest(HttpContext context)
     {
@@ -88,5 +168,6 @@ public static class AdminDashboard
         return address != null && IPAddress.IsLoopback(address);
     }
 }
+
 
 public record ActivationCodeRequest(string StudentEmail);

@@ -28,13 +28,6 @@ DatabaseManager.InitializeAttendanceDatabase(attendanceDbFile);
 // 2. STUDENT REGISTRATION
 // --------------------------------------------------
 
-// Phone sends:
-// {
-//     "studentName": "Student Name",
-//     "studentEmail": "student@university.edu",
-//     "activationCode": "123456789"
-// }
-
 app.MapPost("/register", async (RegistrationRequest request) =>
 {
     if (string.IsNullOrWhiteSpace(request.StudentName) ||
@@ -54,17 +47,9 @@ app.MapPost("/register", async (RegistrationRequest request) =>
         request.ActivationCode
     );
 
-        Console.WriteLine(
-            $"[REGISTER] Success: {result.Success}"
-        );
-
-        Console.WriteLine(
-            $"[REGISTER] Message: {result.Message}"
-        );
-
-        Console.WriteLine(
-            $"[REGISTER] Student ID: {result.StudentId}"
-        );
+    Console.WriteLine($"[REGISTER] Success: {result.Success}");
+    Console.WriteLine($"[REGISTER] Message: {result.Message}");
+    Console.WriteLine($"[REGISTER] Student ID: {result.StudentId}");
 
     if (!result.Success)
     {
@@ -73,9 +58,6 @@ app.MapPost("/register", async (RegistrationRequest request) =>
             message = result.Message
         });
     }
-
-    // Return the permanent token ONCE.
-    // The phone must save it securely.
 
     return Results.Ok(new
     {
@@ -87,20 +69,28 @@ app.MapPost("/register", async (RegistrationRequest request) =>
 
 
 // --------------------------------------------------
-// 3. ATTENDANCE SUBMISSION
+// 4. ATTENDANCE SUBMISSION
 // --------------------------------------------------
 
-// Phone sends its permanent token through:
-// Authorization: Bearer <token>
+// Phone sends:
+// Authorization: Bearer <permanent student token>
+//
+// JSON body:
+// {
+//     "otp": "583921"
+// }
 
-app.MapPost("/attendance", async (HttpRequest request) =>
+app.MapPost("/attendance", async (
+    AttendanceRequest attendanceRequest,
+    HttpRequest request) =>
 {
+    // Step 1: Validate the student's permanent token.
+
     if (!TryGetBearerToken(request, out string token))
     {
         return Results.Unauthorized();
     }
 
-    // Identify the student using their token.
     int? studentId = await DatabaseManager.GetStudentByTokenAsync(
         masterDbFile,
         token
@@ -111,10 +101,40 @@ app.MapPost("/attendance", async (HttpRequest request) =>
         return Results.Unauthorized();
     }
 
-    // Record attendance using the identified StudentID.
+
+    // Step 2: Validate the classroom OTP.
+
+    if (string.IsNullOrWhiteSpace(attendanceRequest.Otp))
+    {
+        return Results.BadRequest(new
+        {
+            message = "Please enter the classroom OTP."
+        });
+    }
+
+    var otpResult = await DatabaseManager.ValidateClassroomOtpAsync(
+        masterDbFile,
+        attendanceRequest.Otp.Trim()
+    );
+
+    if (!otpResult.Success)
+    {
+        return Results.BadRequest(new
+        {
+            message = otpResult.Message
+        });
+    }
+
+
+    // Step 3: Record attendance.
+
     await DatabaseManager.RecordAttendanceAsync(
         attendanceDbFile,
         studentId.Value
+    );
+
+    Console.WriteLine(
+        $"[ATTENDANCE] Student {studentId.Value} successfully signed in."
     );
 
     return Results.Ok(new
@@ -125,7 +145,7 @@ app.MapPost("/attendance", async (HttpRequest request) =>
 
 
 // --------------------------------------------------
-// 4. ATTENDANCE CHECK
+// 5. ATTENDANCE CHECK
 // --------------------------------------------------
 
 // Phone sends its permanent token through:
@@ -138,7 +158,6 @@ app.MapGet("/attendance", async (HttpRequest request) =>
         return Results.Unauthorized();
     }
 
-    // Identify the student using their token.
     int? studentId = await DatabaseManager.GetStudentByTokenAsync(
         masterDbFile,
         token
@@ -149,7 +168,6 @@ app.MapGet("/attendance", async (HttpRequest request) =>
         return Results.Unauthorized();
     }
 
-    // Check only that student's attendance.
     bool isPresent = await DatabaseManager.GetAttendanceStatusAsync(
         attendanceDbFile,
         studentId.Value
@@ -163,10 +181,8 @@ app.MapGet("/attendance", async (HttpRequest request) =>
 
 
 // --------------------------------------------------
-// 5. TOKEN EXTRACTION
+// 6. TOKEN EXTRACTION
 // --------------------------------------------------
-
-// Extracts the permanent token from the Authorization header.
 
 bool TryGetBearerToken(HttpRequest request, out string token)
 {
@@ -188,14 +204,16 @@ bool TryGetBearerToken(HttpRequest request, out string token)
 
 
 // --------------------------------------------------
-// 6. START SERVER
+// 7. ADMIN DASHBOARD
 // --------------------------------------------------
 
-
-// ADMIN DASHBOARD
 app.MapAdminEndpoints(masterDbFile);
 app.MapAdminDatabaseEndpoints(masterDbFile, attendanceDbFile);
 
+
+// --------------------------------------------------
+// 8. START SERVER
+// --------------------------------------------------
 
 app.Run("http://0.0.0.0:5134");
 
@@ -208,4 +226,8 @@ public record RegistrationRequest(
     string StudentName,
     string StudentEmail,
     string ActivationCode
+);
+
+public record AttendanceRequest(
+    string Otp
 );

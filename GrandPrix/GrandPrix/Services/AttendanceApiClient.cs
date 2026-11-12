@@ -2,7 +2,7 @@ using System;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
-using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 
@@ -10,10 +10,8 @@ namespace GrandPrix.Services;
 
 public class AttendanceApiClient
 {
-    // Bailey's IP address.
     private const string BaileyAddress = "http://192.168.1.100/";
 
-    // One shared HTTP client for all requests.
     private static readonly HttpClient _httpClient = new()
     {
         BaseAddress = new Uri(BaileyAddress),
@@ -29,57 +27,67 @@ public class AttendanceApiClient
     // ------------------------------------------
 
     public async Task<RegistrationResponse> RegisterAsync(
-    string studentName,
-    string studentEmail,
-    string activationCode)
-{
-    var payload = new RegistrationRequest(
-        studentName,
-        studentEmail,
-        activationCode
-    );
+        string studentName,
+        string studentEmail,
+        string activationCode)
+    {
+        var payload = new RegistrationRequest(
+            studentName,
+            studentEmail,
+            activationCode
+        );
 
-    // Serialize JSON into a string first.
-    string json = JsonSerializer.Serialize(
-        payload,
-        _jsonOptions
-    );
+        string json = JsonSerializer.Serialize(payload, _jsonOptions);
 
-    using var request = new HttpRequestMessage(
-        HttpMethod.Post,
-        "register"
-    );
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            "register"
+        );
 
-    // StringContent calculates Content-Length.
-    request.Content = new StringContent(
-        json,
-        System.Text.Encoding.UTF8,
-        "application/json"
-    );
+        request.Content = new StringContent(
+            json,
+            Encoding.UTF8,
+            "application/json"
+        );
 
-    Console.WriteLine($"[PHONE] Registration JSON: {json}");
-    Console.WriteLine(
-        $"[PHONE] Content-Length: {request.Content.Headers.ContentLength}"
-    );
+        Console.WriteLine("[PHONE] Sending registration request.");
+        Console.WriteLine($"[PHONE] Registration JSON: {json}");
 
-    return await SendRequestAsync<RegistrationResponse>(request);
-}
+        return await SendRequestAsync<RegistrationResponse>(request);
+    }
 
 
     // ------------------------------------------
     // 2. SUBMIT ATTENDANCE
     // ------------------------------------------
 
-    public async Task<ApiMessageResponse> SubmitAttendanceAsync(string token)
+    public async Task<ApiMessageResponse> SubmitAttendanceAsync(
+        string token,
+        string otp)
     {
+        var payload = new AttendanceRequest(otp);
+
+        string json = JsonSerializer.Serialize(payload, _jsonOptions);
+
         using var request = new HttpRequestMessage(
             HttpMethod.Post,
             "attendance"
         );
 
-        // Attach the permanent student token.
         request.Headers.Authorization =
             new AuthenticationHeaderValue("Bearer", token);
+
+        request.Content = new StringContent(
+            json,
+            Encoding.UTF8,
+            "application/json"
+        );
+
+        Console.WriteLine("[PHONE] Preparing attendance request.");
+        Console.WriteLine($"[PHONE] OTP length: {otp.Length}");
+        Console.WriteLine($"[PHONE] Attendance JSON: {json}");
+        Console.WriteLine($"[PHONE] Content-Type: {request.Content.Headers.ContentType}");
+        Console.WriteLine($"[PHONE] Content-Length: {request.Content.Headers.ContentLength}");
 
         return await SendRequestAsync<ApiMessageResponse>(request);
     }
@@ -89,7 +97,8 @@ public class AttendanceApiClient
     // 3. CHECK ATTENDANCE
     // ------------------------------------------
 
-    public async Task<AttendanceStatusResponse> CheckAttendanceAsync(string token)
+    public async Task<AttendanceStatusResponse> CheckAttendanceAsync(
+        string token)
     {
         using var request = new HttpRequestMessage(
             HttpMethod.Get,
@@ -98,6 +107,8 @@ public class AttendanceApiClient
 
         request.Headers.Authorization =
             new AuthenticationHeaderValue("Bearer", token);
+
+        Console.WriteLine("[PHONE] Sending attendance check GET request.");
 
         return await SendRequestAsync<AttendanceStatusResponse>(request);
     }
@@ -110,11 +121,20 @@ public class AttendanceApiClient
     private static async Task<T> SendRequestAsync<T>(
         HttpRequestMessage request)
     {
+        Console.WriteLine($"[PHONE] HTTP Method: {request.Method}");
+        Console.WriteLine($"[PHONE] Request URI: {request.RequestUri}");
+
         using HttpResponseMessage response =
             await _httpClient.SendAsync(request);
 
         string responseBody =
             await response.Content.ReadAsStringAsync();
+
+        Console.WriteLine(
+            $"[PHONE] Response status: {(int)response.StatusCode}"
+        );
+
+        Console.WriteLine($"[PHONE] Response body: {responseBody}");
 
         if (!response.IsSuccessStatusCode)
         {
@@ -122,17 +142,23 @@ public class AttendanceApiClient
 
             try
             {
-                var error = JsonSerializer.Deserialize<ApiMessageResponse>(
-                    responseBody,
-                    _jsonOptions
-                );
+                using JsonDocument document =
+                    JsonDocument.Parse(responseBody);
 
-                if (!string.IsNullOrWhiteSpace(error?.Message))
-                    message = error.Message;
+                JsonElement root = document.RootElement;
+
+                if (root.TryGetProperty("message", out var messageElement))
+                    message = messageElement.GetString() ?? message;
+
+                else if (root.TryGetProperty("detail", out var detailElement))
+                    message = detailElement.GetString() ?? message;
+
+                else if (root.TryGetProperty("title", out var titleElement))
+                    message = titleElement.GetString() ?? message;
             }
             catch (JsonException)
             {
-                // Keep the default error message.
+                // Keep default error message.
             }
 
             throw new ApiException(response.StatusCode, message);
@@ -150,7 +176,7 @@ public class AttendanceApiClient
 
 
 // ------------------------------------------
-// SERVER RESPONSE MODELS
+// SERVER REQUEST MODELS
 // ------------------------------------------
 
 public record RegistrationRequest(
@@ -158,6 +184,13 @@ public record RegistrationRequest(
     string StudentEmail,
     string ActivationCode
 );
+
+public record AttendanceRequest(string Otp);
+
+
+// ------------------------------------------
+// SERVER RESPONSE MODELS
+// ------------------------------------------
 
 public record RegistrationResponse(
     string Message,

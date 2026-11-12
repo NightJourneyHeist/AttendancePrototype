@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -27,8 +28,13 @@
             text-align: center;
         }
 
-        h1 { margin-bottom: 8px; }
-        p { color: #b8c1d1; }
+        h1 {
+            margin-bottom: 8px;
+        }
+
+        p {
+            color: #b8c1d1;
+        }
 
         input {
             box-sizing: border-box;
@@ -52,7 +58,9 @@
             margin-top: 10px;
         }
 
-        button:disabled { opacity: 0.5; }
+        button:disabled {
+            opacity: 0.5;
+        }
 
         #result {
             margin-top: 20px;
@@ -67,13 +75,23 @@
         }
 
         .navigation {
-            margin-top: 25px;
+            margin-top: 30px;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
         }
 
         a {
             color: #8caaff;
+            text-decoration: none;
         }
+
+        a:hover {
+            text-decoration: underline;
+        }
+
     </style>
+
 </head>
 
 <body>
@@ -81,6 +99,7 @@
 <div class="container">
 
     <h1>Grand Prix</h1>
+
     <p>Administrator Dashboard</p>
 
     <input
@@ -96,17 +115,28 @@
     <div id="result"></div>
 
     <div class="navigation">
-        <a href="/admin/database">Open Database Management →</a>
+
+        <a href="/admin/otp">
+            Open Classroom OTP Dashboard →
+        </a>
+
+        <a href="/admin/database">
+            Open Database Management →
+        </a>
+
     </div>
 
 </div>
+
 
 <script>
 
 async function generateCode() {
 
     const email = document.getElementById("email").value.trim();
+
     const result = document.getElementById("result");
+
     const button = document.getElementById("generateButton");
 
     if (!email) {
@@ -116,6 +146,7 @@ async function generateCode() {
 
     button.disabled = true;
     button.innerText = "Generating...";
+
     result.innerText = "";
 
     try {
@@ -145,11 +176,15 @@ async function generateCode() {
 
     }
     catch {
+
         result.innerText = "Could not contact the server.";
+
     }
     finally {
+
         button.disabled = false;
         button.innerText = "Generate Activation Code";
+
     }
 }
 

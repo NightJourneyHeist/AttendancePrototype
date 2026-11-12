@@ -1,7 +1,8 @@
-using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using CommunityToolkit.Mvvm.ComponentModel;
 using GrandPrix.Services;
 using System;
+using System.Linq;
 using System.Net;
 using System.Threading.Tasks;
 
@@ -23,8 +24,16 @@ public partial class AttendanceViewModel : ViewModelBase
         _onInvalidSession = onInvalidSession;
     }
 
+
+    // ------------------------------------------
+    // OBSERVABLE PROPERTIES
+    // ------------------------------------------
+
     [ObservableProperty]
     public partial string StatusMessage { get; set; } = "Ready.";
+
+    [ObservableProperty]
+    public partial string Otp { get; set; } = "";
 
     [ObservableProperty]
     public partial bool IsPresent { get; set; }
@@ -33,9 +42,28 @@ public partial class AttendanceViewModel : ViewModelBase
     public partial bool IsBusy { get; set; }
 
 
+    // ------------------------------------------
+    // 1. SUBMIT ATTENDANCE
+    // ------------------------------------------
+
     [RelayCommand]
     private async Task SubmitAttendanceAsync()
     {
+        // Take a snapshot of the current input.
+        string enteredOtp = Otp?.Trim() ?? "";
+
+        Console.WriteLine("[PHONE] Submit Attendance button pressed.");
+        Console.WriteLine($"[PHONE] ViewModel OTP: '{enteredOtp}'");
+        Console.WriteLine($"[PHONE] ViewModel OTP length: {enteredOtp.Length}");
+
+        if (string.IsNullOrWhiteSpace(enteredOtp) ||
+            enteredOtp.Length != 6 ||
+            !enteredOtp.All(char.IsDigit))
+        {
+            StatusMessage = "Please enter a valid six-digit OTP.";
+            return;
+        }
+
         try
         {
             IsBusy = true;
@@ -50,10 +78,15 @@ public partial class AttendanceViewModel : ViewModelBase
             }
 
             ApiMessageResponse result =
-                await _apiClient.SubmitAttendanceAsync(token);
+                await _apiClient.SubmitAttendanceAsync(
+                    token,
+                    enteredOtp
+                );
 
             StatusMessage = result.Message;
             IsPresent = true;
+
+            Otp = "";
         }
         catch (ApiException ex)
         {
@@ -69,6 +102,7 @@ public partial class AttendanceViewModel : ViewModelBase
         catch (Exception ex)
         {
             StatusMessage = $"Submission failed: {ex.Message}";
+            Console.WriteLine($"[PHONE] Exception: {ex}");
         }
         finally
         {
@@ -76,6 +110,10 @@ public partial class AttendanceViewModel : ViewModelBase
         }
     }
 
+
+    // ------------------------------------------
+    // 2. CHECK ATTENDANCE
+    // ------------------------------------------
 
     [RelayCommand]
     private async Task CheckAttendanceAsync()
@@ -116,6 +154,7 @@ public partial class AttendanceViewModel : ViewModelBase
         catch (Exception ex)
         {
             StatusMessage = $"Check failed: {ex.Message}";
+            Console.WriteLine($"[PHONE] Exception: {ex}");
         }
         finally
         {
@@ -124,9 +163,14 @@ public partial class AttendanceViewModel : ViewModelBase
     }
 
 
+    // ------------------------------------------
+    // 3. INVALID SESSION
+    // ------------------------------------------
+
     private async Task HandleInvalidSessionAsync()
     {
-        StatusMessage = "Your account session is no longer valid. Returning to registration...";
+        StatusMessage =
+            "Your account session is no longer valid. Returning to registration...";
 
         await _onInvalidSession();
     }

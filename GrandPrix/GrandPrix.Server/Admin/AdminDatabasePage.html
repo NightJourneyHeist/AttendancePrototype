@@ -53,6 +53,7 @@
 
         button:disabled {
             opacity: 0.5;
+            cursor: not-allowed;
         }
 
         .danger {
@@ -117,7 +118,12 @@
         .navigation {
             text-align: center;
             margin-top: 25px;
+            display: flex;
+            justify-content: center;
+            flex-wrap: wrap;
+            gap: 20px;
         }
+
     </style>
 </head>
 
@@ -133,10 +139,17 @@
         and attendance records.
     </p>
 
+
+    <!-- MAIN ACTIONS -->
+
     <div class="actions">
 
         <button onclick="importRoster()">
             Import Student CSV
+        </button>
+
+        <button class="danger" onclick="resetAttendance()">
+            Reset Class Attendance
         </button>
 
         <button class="danger" onclick="resetAll()">
@@ -144,6 +157,9 @@
         </button>
 
     </div>
+
+
+    <!-- INDIVIDUAL STUDENT RESET -->
 
     <div class="reset-section">
 
@@ -166,7 +182,15 @@
 
     </div>
 
-    <div id="result">Loading database...</div>
+
+    <!-- OPERATION RESULT -->
+
+    <div id="result">
+        Loading database...
+    </div>
+
+
+    <!-- STUDENT TABLE -->
 
     <h2>Student Records</h2>
 
@@ -186,20 +210,30 @@
             </thead>
 
             <tbody id="studentTable">
+
                 <tr>
                     <td colspan="6">Loading...</td>
                 </tr>
+
             </tbody>
 
         </table>
 
     </div>
 
+
+    <!-- NAVIGATION -->
+
     <div class="navigation">
-        <a href="/admin">← Return to Activation Dashboard</a>
+
+        <a href="/admin">← Activation Dashboard</a>
+
+        <a href="/admin/otp">Classroom OTP Dashboard →</a>
+
     </div>
 
 </div>
+
 
 <script>
 
@@ -207,15 +241,22 @@ const result = document.getElementById("result");
 const table = document.getElementById("studentTable");
 
 
+// ------------------------------------------
+// IMPORT ROSTER
+// ------------------------------------------
+
 async function importRoster() {
 
     result.innerText = "Importing student roster...";
 
     try {
 
-        const response = await fetch("/admin/database/import", {
-            method: "POST"
-        });
+        const response = await fetch(
+            "/admin/database/import",
+            {
+                method: "POST"
+            }
+        );
 
         const data = await response.json();
 
@@ -226,31 +267,51 @@ async function importRoster() {
 
     }
     catch {
-        result.innerText = "Could not contact the server.";
+
+        result.innerText =
+            "Could not contact the server.";
+
     }
 }
 
 
-async function resetAll() {
+// ------------------------------------------
+// RESET CLASS ATTENDANCE
+// ------------------------------------------
+
+async function resetAttendance() {
 
     const confirmed = confirm(
-        "WARNING!\n\n" +
-        "This will deactivate ALL student accounts, invalidate their tokens, " +
-        "and delete ALL attendance records.\n\n" +
-        "The student roster will NOT be deleted.\n\n" +
-        "Are you sure?"
+
+        "Reset attendance for the next class?\n\n" +
+
+        "This will:\n" +
+        "- Clear all attendance records.\n" +
+        "- Invalidate the current classroom OTP.\n\n" +
+
+        "Student registrations and permanent tokens " +
+        "will remain untouched.\n\n" +
+
+        "Continue?"
+
     );
 
     if (!confirmed)
         return;
 
-    result.innerText = "Resetting all accounts and attendance...";
+
+    result.innerText =
+        "Resetting class attendance...";
+
 
     try {
 
-        const response = await fetch("/admin/database/reset-all", {
-            method: "POST"
-        });
+        const response = await fetch(
+            "/admin/database/reset-attendance",
+            {
+                method: "POST"
+            }
+        );
 
         const data = await response.json();
 
@@ -261,10 +322,71 @@ async function resetAll() {
 
     }
     catch {
-        result.innerText = "Could not contact the server.";
+
+        result.innerText =
+            "Could not contact the server.";
+
     }
 }
 
+
+// ------------------------------------------
+// RESET ALL ACCOUNTS
+// ------------------------------------------
+
+async function resetAll() {
+
+    const confirmed = confirm(
+
+        "WARNING!\n\n" +
+
+        "This will deactivate ALL student accounts, " +
+        "invalidate their tokens, delete ALL attendance records, " +
+        "and invalidate the classroom OTP.\n\n" +
+
+        "The approved student roster will NOT be deleted.\n\n" +
+
+        "Are you sure?"
+
+    );
+
+    if (!confirmed)
+        return;
+
+
+    result.innerText =
+        "Resetting all accounts and attendance...";
+
+
+    try {
+
+        const response = await fetch(
+            "/admin/database/reset-all",
+            {
+                method: "POST"
+            }
+        );
+
+        const data = await response.json();
+
+        result.innerText = data.message;
+
+        if (response.ok)
+            await loadStudents();
+
+    }
+    catch {
+
+        result.innerText =
+            "Could not contact the server.";
+
+    }
+}
+
+
+// ------------------------------------------
+// RESET INDIVIDUAL STUDENT
+// ------------------------------------------
 
 async function resetStudent() {
 
@@ -273,48 +395,77 @@ async function resetStudent() {
         .value
         .trim();
 
+
     if (!email) {
-        result.innerText = "Please enter a university email.";
+
+        result.innerText =
+            "Please enter a university email.";
+
         return;
+
     }
 
+
     const confirmed = confirm(
+
         `Reset the account belonging to ${email}?\n\n` +
-        "Their token will be invalidated and their attendance record cleared."
+
+        "Their token will be invalidated and their " +
+        "attendance record cleared."
+
     );
 
     if (!confirmed)
         return;
 
-    result.innerText = "Resetting student account...";
+
+    result.innerText =
+        "Resetting student account...";
+
 
     try {
 
-        const response = await fetch("/admin/database/reset-student", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json"
-            },
-            body: JSON.stringify({
-                studentEmail: email
-            })
-        });
+        const response = await fetch(
+            "/admin/database/reset-student",
+            {
+                method: "POST",
+
+                headers: {
+                    "Content-Type": "application/json"
+                },
+
+                body: JSON.stringify({
+                    studentEmail: email
+                })
+            }
+        );
 
         const data = await response.json();
 
         result.innerText = data.message;
 
+
         if (response.ok) {
+
             document.getElementById("studentEmail").value = "";
+
             await loadStudents();
+
         }
 
     }
     catch {
-        result.innerText = "Could not contact the server.";
+
+        result.innerText =
+            "Could not contact the server.";
+
     }
 }
 
+
+// ------------------------------------------
+// LOAD STUDENT RECORDS
+// ------------------------------------------
 
 let isLoadingStudents = false;
 
@@ -325,20 +476,31 @@ async function loadStudents() {
 
     isLoadingStudents = true;
 
+
     try {
 
-        const response = await fetch("/admin/database/students", {
-            cache: "no-store"
-        });
+        const response = await fetch(
+            "/admin/database/students",
+            {
+                cache: "no-store"
+            }
+        );
 
         const data = await response.json();
 
+
         if (!response.ok) {
-            result.innerText = data.message || "Could not load database.";
+
+            result.innerText =
+                data.message || "Could not load database.";
+
             return;
+
         }
 
+
         table.innerHTML = "";
+
 
         if (data.length === 0) {
 
@@ -348,59 +510,95 @@ async function loadStudents() {
                 </tr>
             `;
 
-            result.innerText = "Database is empty.";
+            result.innerText =
+                "Database is empty.";
+
             return;
+
         }
+
 
         for (const student of data) {
 
             const row = document.createElement("tr");
 
             row.innerHTML = `
+
                 <td>${student.studentID}</td>
+
                 <td>${escapeHtml(student.name)}</td>
+
                 <td>${escapeHtml(student.email)}</td>
+
                 <td class="${student.isActivated ? "yes" : "no"}">
                     ${student.isActivated ? "Yes" : "No"}
                 </td>
+
                 <td class="${student.attended ? "yes" : "no"}">
                     ${student.attended ? "Yes" : "No"}
                 </td>
-                <td>${escapeHtml(student.recordedAtUtc ?? "-")}</td>
+
+                <td>
+                    ${escapeHtml(student.recordedAtUtc ?? "-")}
+                </td>
+
             `;
 
             table.appendChild(row);
+
         }
 
-        result.innerText = `Loaded ${data.length} student records.`;
+
+        result.innerText =
+            `Loaded ${data.length} student records.`;
 
     }
     catch {
-        result.innerText = "Could not contact the server.";
+
+        result.innerText =
+            "Could not contact the server.";
+
     }
     finally {
+
         isLoadingStudents = false;
+
     }
 }
 
 
+// ------------------------------------------
+// HTML ESCAPING
+// ------------------------------------------
+
 function escapeHtml(value) {
 
     return String(value).replace(/[&<>"']/g, character => ({
+
         "&": "&amp;",
         "<": "&lt;",
         ">": "&gt;",
         '"': "&quot;",
         "'": "&#39;"
+
     })[character]);
+
 }
 
 
-// Load records when the page opens.
-document.addEventListener("DOMContentLoaded", loadStudents);
+// ------------------------------------------
+// AUTOMATIC REFRESH
+// ------------------------------------------
 
-// Refresh automatically every five seconds.
-setInterval(loadStudents, 5000);
+document.addEventListener(
+    "DOMContentLoaded",
+    loadStudents
+);
+
+setInterval(
+    loadStudents,
+    5000
+);
 
 </script>
 
