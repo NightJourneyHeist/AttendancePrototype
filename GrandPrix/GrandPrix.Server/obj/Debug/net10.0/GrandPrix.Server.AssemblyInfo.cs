@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("GrandPrix.Server")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+c26ffa77dff76b09b2df995de63e30319a8156d5")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+15b7abe3eebd4bfad16e7b65baf8e45cd564da37")]
 [assembly: System.Reflection.AssemblyProductAttribute("GrandPrix.Server")]
 [assembly: System.Reflection.AssemblyTitleAttribute("GrandPrix.Server")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

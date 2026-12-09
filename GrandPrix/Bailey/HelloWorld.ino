@@ -26,7 +26,7 @@ const char* WIFI_PASSWORD = "Send your own credentials >:( ";
 // SERVER CONFIGURATION
 // =====================================================
 
-AsyncWebServer baileyServer(80);
+AsyncWebServer esp32Server(80);
 
 const char* LAPTOP_BASE_URL = "http://192.168.1.101:5134";
 
@@ -88,7 +88,7 @@ QueueHandle_t postQueue = nullptr;
 // FUNCTION DECLARATIONS
 // =====================================================
 
-void ConnectToWife();
+void ConnectToWiFi();
 
 void CopyString(
     char* destination,
@@ -128,7 +128,7 @@ void setup()
 
     Serial.println();
     Serial.println("=================================");
-    Serial.println("       BAILEY STARTING");
+    Serial.println("   ESP32 DUAL-CORE STARTING");
     Serial.println("=================================");
 
 
@@ -136,7 +136,7 @@ void setup()
     // 1. Connect to Wi-Fi.
     // -------------------------------------------------
 
-    ConnectToWife();
+    ConnectToWiFi();
 
 
     // -------------------------------------------------
@@ -157,25 +157,26 @@ void setup()
 
     if (getQueue == nullptr || postQueue == nullptr)
     {
-        Serial.println("[BAILEY] ERROR: Queue creation failed!");
+        Serial.println("[ESP32] ERROR: Queue creation failed!");
         return;
     }
 
-    Serial.println("[BAILEY] GET queue created.");
-    Serial.println("[BAILEY] POST queue created.");
+    Serial.println("[ESP32] GET queue created.");
+    Serial.println("[ESP32] POST queue created.");
 
 
     // -------------------------------------------------
     // 3. Create GET worker task.
     // -------------------------------------------------
 
-    BaseType_t getTaskResult = xTaskCreate(
-        GET_Task,
-        "GET_Task",
-        8192,
-        nullptr,
-        1,
-        nullptr
+    BaseType_t getTaskResult = xTaskCreatePinnedToCore(
+        GET_Task,           // Task function
+        "GET_Task",         // Task name
+        8192,               // Stack size in bytes (Arduino-ESP32)
+        nullptr,            // Parameters
+        1,                  // Priority
+        nullptr,            // Task handle
+        0                   // Pin GET_Task to Core 0
     );
 
 
@@ -183,24 +184,26 @@ void setup()
     // 4. Create POST worker task.
     // -------------------------------------------------
 
-    BaseType_t postTaskResult = xTaskCreate(
-        POST_Task,
-        "POST_Task",
-        8192,
-        nullptr,
-        1,
-        nullptr
+    BaseType_t postTaskResult = xTaskCreatePinnedToCore(
+        POST_Task,          // Task function
+        "POST_Task",        // Task name
+        8192,               // Stack size in bytes (Arduino-ESP32)
+        nullptr,            // Parameters
+        1,                  // Priority
+        nullptr,            // Task handle
+        1                   // Pin POST_Task to Core 1
     );
 
 
     if (getTaskResult != pdPASS || postTaskResult != pdPASS)
     {
-        Serial.println("[BAILEY] ERROR: Task creation failed!");
+        Serial.println("[ESP32] ERROR: Task creation failed!");
         return;
     }
 
-    Serial.println("[BAILEY] GET task created.");
-    Serial.println("[BAILEY] POST task created.");
+    Serial.println("[ESP32] GET task created and pinned to Core 0.");
+    Serial.println("[ESP32] POST task created and pinned to Core 1.");
+    Serial.println("[SYS] GET worker -> Core 0 | POST worker -> Core 1.");
 
 
     // -------------------------------------------------
@@ -208,7 +211,7 @@ void setup()
     // -------------------------------------------------
 
     // Student registration.
-    baileyServer.on(
+    esp32Server.on(
         "/register",
         HTTP_POST,
         QueuePostRequest,
@@ -218,7 +221,7 @@ void setup()
 
 
     // Submit attendance.
-    baileyServer.on(
+    esp32Server.on(
         "/attendance",
         HTTP_POST,
         QueuePostRequest,
@@ -228,7 +231,7 @@ void setup()
 
 
     // Check attendance.
-    baileyServer.on(
+    esp32Server.on(
         "/attendance",
         HTTP_GET,
         QueueGetRequest
@@ -239,7 +242,7 @@ void setup()
     // 6. Handle unknown routes.
     // -------------------------------------------------
 
-    baileyServer.onNotFound(
+    esp32Server.onNotFound(
         [](AsyncWebServerRequest* request)
         {
             request->send(
@@ -255,10 +258,10 @@ void setup()
     // 7. Start asynchronous server.
     // -------------------------------------------------
 
-    baileyServer.begin();
+    esp32Server.begin();
 
-    Serial.println("[BAILEY] Async HTTP server started.");
-    Serial.println("[BAILEY] Waiting for phone requests...");
+    Serial.println("[ESP32] Async HTTP server started.");
+    Serial.println("[ESP32] Waiting for phone requests...");
 }
 
 
@@ -296,7 +299,7 @@ void loop()
 // WIFI CONNECTION
 // =====================================================
 
-void ConnectToWife()
+void ConnectToWiFi()
 {
     WiFi.mode(WIFI_STA);
 
@@ -305,7 +308,7 @@ void ConnectToWife()
         WIFI_PASSWORD
     );
 
-    Serial.print("[BAILEY] Connecting to Wi-Fi");
+    Serial.print("[ESP32] Connecting to Wi-Fi");
 
     while (WiFi.status() != WL_CONNECTED)
     {
@@ -315,7 +318,7 @@ void ConnectToWife()
 
     Serial.println();
 
-    Serial.print("[BAILEY] Bailey's IP: ");
+    Serial.print("[ESP32] Board IP: ");
     Serial.println(WiFi.localIP());
 }
 
@@ -376,7 +379,7 @@ void HandleRequestBody(
             request->_tempObject = BODY_ALLOCATION_FAILED;
 
             Serial.println(
-                "[BAILEY] ERROR: Body allocation failed!"
+                "[ESP32] ERROR: Body allocation failed!"
             );
 
             return;
@@ -438,7 +441,7 @@ void HandleRequestBody(
 void QueueGetRequest(AsyncWebServerRequest* request)
 {
     Serial.println();
-    Serial.println("[BAILEY] GET request received.");
+    Serial.println("[ESP32] GET request received.");
 
     // -------------------------------------------------
     // 1. Allocate request job.
@@ -451,7 +454,7 @@ void QueueGetRequest(AsyncWebServerRequest* request)
         request->send(
             503,
             "application/json",
-            "{\"message\":\"Bailey could not allocate GET request.\"}"
+            "{\"message\":\"ESP32 could not allocate GET request.\"}"
         );
 
         return;
@@ -496,18 +499,18 @@ void QueueGetRequest(AsyncWebServerRequest* request)
     // 3. Add request to GET queue.
     // -------------------------------------------------
 
-    Serial.println("[BAILEY] Adding request to GET queue...");
+    Serial.println("[ESP32] Adding request to GET queue...");
 
     if (xQueueSend(getQueue, &job, 0) != pdPASS)
     {
-        Serial.println("[BAILEY] GET queue is full!");
+        Serial.println("[ESP32] GET queue is full!");
 
         if (auto pausedRequest = job->phoneRequest.lock())
         {
             pausedRequest->send(
                 503,
                 "application/json",
-                "{\"message\":\"Bailey GET queue is full.\"}"
+                "{\"message\":\"ESP32 GET queue is full.\"}"
             );
         }
 
@@ -516,7 +519,7 @@ void QueueGetRequest(AsyncWebServerRequest* request)
         return;
     }
 
-    Serial.println("[BAILEY] GET request queued.");
+    Serial.println("[ESP32] GET request queued.");
 }
 
 
@@ -527,7 +530,7 @@ void QueueGetRequest(AsyncWebServerRequest* request)
 void QueuePostRequest(AsyncWebServerRequest* request)
 {
     Serial.println();
-    Serial.println("[BAILEY] POST request received.");
+    Serial.println("[ESP32] POST request received.");
 
 
     // -------------------------------------------------
@@ -545,7 +548,7 @@ void QueuePostRequest(AsyncWebServerRequest* request)
         request->send(
             500,
             "application/json",
-            "{\"message\":\"Bailey could not allocate request body.\"}"
+            "{\"message\":\"ESP32 could not allocate request body.\"}"
         );
 
         return;
@@ -563,7 +566,7 @@ void QueuePostRequest(AsyncWebServerRequest* request)
             request->send(
                 413,
                 "application/json",
-                "{\"message\":\"Request body exceeds Bailey's size limit.\"}"
+                "{\"message\":\"Request body exceeds ESP32's size limit.\"}"
             );
 
             return;
@@ -584,7 +587,7 @@ void QueuePostRequest(AsyncWebServerRequest* request)
         request->send(
             503,
             "application/json",
-            "{\"message\":\"Bailey could not allocate POST request.\"}"
+            "{\"message\":\"ESP32 could not allocate POST request.\"}"
         );
 
         return;
@@ -643,10 +646,10 @@ void QueuePostRequest(AsyncWebServerRequest* request)
     // 5. Validate POST body.
     // -------------------------------------------------
 
-    Serial.print("[BAILEY] Path: ");
+    Serial.printf("[CORE %d] Path: ", executingCore);
     Serial.println(job->path);
 
-    Serial.print("[BAILEY] Body length: ");
+    Serial.printf("[CORE %d] Body length: ", executingCore);
     Serial.println(strlen(job->body));
 
     if (
@@ -655,14 +658,14 @@ void QueuePostRequest(AsyncWebServerRequest* request)
         strlen(job->body) == 0
     )
     {
-        Serial.println("[BAILEY] ERROR: POST body is empty!");
+        Serial.println("[ESP32] ERROR: POST body is empty!");
 
         delete job;
 
         request->send(
             400,
             "application/json",
-            "{\"message\":\"Request body is empty at Bailey.\"}"
+            "{\"message\":\"Request body is empty at ESP32.\"}"
         );
 
         return;
@@ -680,18 +683,18 @@ void QueuePostRequest(AsyncWebServerRequest* request)
     // 7. Add request to POST queue.
     // -------------------------------------------------
 
-    Serial.println("[BAILEY] Adding request to POST queue...");
+    Serial.println("[ESP32] Adding request to POST queue...");
 
     if (xQueueSend(postQueue, &job, 0) != pdPASS)
     {
-        Serial.println("[BAILEY] POST queue is full!");
+        Serial.println("[ESP32] POST queue is full!");
 
         if (auto pausedRequest = job->phoneRequest.lock())
         {
             pausedRequest->send(
                 503,
                 "application/json",
-                "{\"message\":\"Bailey POST queue is full.\"}"
+                "{\"message\":\"ESP32 POST queue is full.\"}"
             );
         }
 
@@ -700,7 +703,7 @@ void QueuePostRequest(AsyncWebServerRequest* request)
         return;
     }
 
-    Serial.println("[BAILEY] POST request queued.");
+    Serial.println("[ESP32] POST request queued.");
 }
 
 
@@ -712,7 +715,7 @@ void GET_Task(void* parameter)
 {
     RequestJob* job = nullptr;
 
-    Serial.println("[BAILEY] GET worker running.");
+    Serial.printf("[GET] Worker started on Core %d.\n", xPortGetCoreID());
 
     while (true)
     {
@@ -727,11 +730,11 @@ void GET_Task(void* parameter)
         )
         {
             Serial.println();
-            Serial.println("========== GET TASK ==========");
+            Serial.printf("========== GET TASK | CORE %d ==========\n", xPortGetCoreID());
 
             ForwardRequest(job);
 
-            Serial.println("[BAILEY] GET task completed.");
+            Serial.println("[ESP32] GET task completed.");
             Serial.println("==============================");
         }
     }
@@ -746,7 +749,7 @@ void POST_Task(void* parameter)
 {
     RequestJob* job = nullptr;
 
-    Serial.println("[BAILEY] POST worker running.");
+    Serial.printf("[POST] Worker started on Core %d.\n", xPortGetCoreID());
 
     while (true)
     {
@@ -761,11 +764,11 @@ void POST_Task(void* parameter)
         )
         {
             Serial.println();
-            Serial.println("========== POST TASK ==========");
+            Serial.printf("========== POST TASK | CORE %d ==========\n", xPortGetCoreID());
 
             ForwardRequest(job);
 
-            Serial.println("[BAILEY] POST task completed.");
+            Serial.println("[ESP32] POST task completed.");
             Serial.println("===============================");
         }
     }
@@ -781,6 +784,13 @@ void ForwardRequest(RequestJob* job)
     if (job == nullptr)
         return;
 
+    const int executingCore = xPortGetCoreID();
+
+    Serial.printf(
+        "\n[CORE %d] ForwardRequest() is processing a job.\n",
+        executingCore
+    );
+
 
     // -------------------------------------------------
     // 1. Check whether phone request still exists.
@@ -788,7 +798,7 @@ void ForwardRequest(RequestJob* job)
 
     if (job->phoneRequest.expired())
     {
-        Serial.println("[BAILEY] Phone disconnected before processing.");
+        Serial.println("[ESP32] Phone disconnected before processing.");
 
         delete job;
 
@@ -814,13 +824,13 @@ void ForwardRequest(RequestJob* job)
         String(LAPTOP_BASE_URL) + requestPath;
 
 
-    Serial.print("[BAILEY] Method: ");
+    Serial.printf("[CORE %d] Method: ", executingCore);
     Serial.println(method);
 
-    Serial.print("[BAILEY] Path: ");
+    Serial.printf("[CORE %d] Path: ", executingCore);
     Serial.println(requestPath);
 
-    Serial.print("[BAILEY] Destination: ");
+    Serial.printf("[CORE %d] Destination: ", executingCore);
     Serial.println(laptopURL);
 
 
@@ -828,7 +838,7 @@ void ForwardRequest(RequestJob* job)
     // 4. Display request information.
     // -------------------------------------------------
 
-    Serial.println("[BAILEY] Incoming request body:");
+    Serial.printf("[CORE %d] Incoming request body:\n", executingCore);
 
     if (strlen(job->body) > 0)
     {
@@ -836,16 +846,16 @@ void ForwardRequest(RequestJob* job)
     }
     else
     {
-        Serial.println("[BAILEY] No request body.");
+        Serial.println("[ESP32] No request body.");
     }
 
-    Serial.print("[BAILEY] Body length: ");
+    Serial.printf("[CORE %d] Body length: ", executingCore);
     Serial.println(strlen(job->body));
 
-    Serial.print("[BAILEY] Content-Type: ");
+    Serial.printf("[CORE %d] Content-Type: ", executingCore);
     Serial.println(job->contentType);
 
-    Serial.print("[BAILEY] Authorization received: ");
+    Serial.printf("[CORE %d] Authorization header present: ", executingCore);
     Serial.println(
         strlen(job->authorization) > 0
             ? "YES"
@@ -863,14 +873,14 @@ void ForwardRequest(RequestJob* job)
 
     if (!http.begin(laptopURL))
     {
-        Serial.println("[BAILEY] Could not initialize HTTP.");
+        Serial.println("[ESP32] Could not initialize HTTP.");
 
         if (auto phoneRequest = job->phoneRequest.lock())
         {
             phoneRequest->send(
                 502,
                 "application/json",
-                "{\"message\":\"Bailey could not connect to the laptop.\"}"
+                "{\"message\":\"ESP32 could not connect to the laptop.\"}"
             );
         }
 
@@ -934,7 +944,7 @@ void ForwardRequest(RequestJob* job)
     // 8. Forward request to laptop.
     // -------------------------------------------------
 
-    Serial.println("[BAILEY] Sending request to laptop...");
+    Serial.printf("[CORE %d] Sending request to laptop...\n", executingCore);
 
     int responseCode;
 
@@ -951,7 +961,7 @@ void ForwardRequest(RequestJob* job)
     }
 
 
-    Serial.print("[BAILEY] Laptop response code: ");
+    Serial.printf("[CORE %d] Laptop response code: ", executingCore);
     Serial.println(responseCode);
 
 
@@ -971,10 +981,10 @@ void ForwardRequest(RequestJob* job)
             responseContentType = "application/json";
         }
 
-        Serial.println("[BAILEY] Laptop response body:");
+        Serial.printf("[CORE %d] Laptop response body:\n", executingCore);
         Serial.println(responseBody);
 
-        Serial.print("[BAILEY] Sending HTTP status to phone: ");
+        Serial.printf("[CORE %d] Sending HTTP status to phone: ", executingCore);
         Serial.println(responseCode);
 
 
@@ -986,16 +996,16 @@ void ForwardRequest(RequestJob* job)
                 responseBody
             );
 
-            Serial.println("[BAILEY] Response sent to phone.");
+            Serial.printf("[CORE %d] Response sent to phone.\n", executingCore);
         }
         else
         {
-            Serial.println("[BAILEY] Phone disconnected before response.");
+            Serial.printf("[CORE %d] Phone disconnected before response.\n", executingCore);
         }
     }
     else
     {
-        Serial.print("[BAILEY] Connection error: ");
+        Serial.printf("[CORE %d] Connection error: ", executingCore);
         Serial.println(http.errorToString(responseCode));
 
         if (auto phoneRequest = job->phoneRequest.lock())
@@ -1003,7 +1013,7 @@ void ForwardRequest(RequestJob* job)
             phoneRequest->send(
                 502,
                 "application/json",
-                "{\"message\":\"Bailey could not reach the laptop server.\"}"
+                "{\"message\":\"ESP32 could not reach the laptop server.\"}"
             );
         }
     }
@@ -1017,5 +1027,5 @@ void ForwardRequest(RequestJob* job)
 
     delete job;
 
-    Serial.println("[BAILEY] Request forwarding complete.");
+    Serial.printf("[CORE %d] Request forwarding complete.\n", executingCore);
 }
