@@ -203,7 +203,8 @@ void setup()
 
     Serial.println("[ESP32] GET task created and pinned to Core 0.");
     Serial.println("[ESP32] POST task created and pinned to Core 1.");
-    Serial.println("[SYS] GET worker -> Core 0 | POST worker -> Core 1.");
+    Serial.println("[SYS] Core assignment: GET_Task -> Core 0 | POST_Task -> Core 1.");
+    Serial.println("[SYS] Callback context receives/enqueues requests; pinned workers forward them.");
 
 
     // -------------------------------------------------
@@ -440,70 +441,44 @@ void HandleRequestBody(
 
 void QueueGetRequest(AsyncWebServerRequest* request)
 {
+    // This callback runs in the async web-server context. The worker task
+    // that processes the request is separately pinned to Core 0.
+    const int callbackCore = xPortGetCoreID();
+
     Serial.println();
-    Serial.println("[ESP32] GET request received.");
+    Serial.printf("[RX][GET][callback core %d] Incoming request: %s\n",
+                  callbackCore, request->url().c_str());
 
-    // -------------------------------------------------
-    // 1. Allocate request job.
-    // -------------------------------------------------
-
+    // Allocate a job so the callback can hand the request to the GET worker.
     RequestJob* job = new (std::nothrow) RequestJob();
 
     if (job == nullptr)
     {
+        Serial.println("[QUEUE][GET] ERROR: Could not allocate request job.");
         request->send(
             503,
             "application/json",
             "{\"message\":\"ESP32 could not allocate GET request.\"}"
         );
-
         return;
     }
 
-
     job->isGet = true;
 
-    CopyString(
-        job->path,
-        sizeof(job->path),
-        request->url()
-    );
+    CopyString(job->path, sizeof(job->path), request->url());
+    CopyString(job->authorization, sizeof(job->authorization), request->header("Authorization"));
+    CopyString(job->contentType, sizeof(job->contentType), request->header("Content-Type"));
+    CopyString(job->accept, sizeof(job->accept), request->header("Accept"));
 
-    CopyString(
-        job->authorization,
-        sizeof(job->authorization),
-        request->header("Authorization")
-    );
-
-    CopyString(
-        job->contentType,
-        sizeof(job->contentType),
-        request->header("Content-Type")
-    );
-
-    CopyString(
-        job->accept,
-        sizeof(job->accept),
-        request->header("Accept")
-    );
-
-
-    // -------------------------------------------------
-    // 2. Pause original HTTP request.
-    // -------------------------------------------------
-
+    // Pause the phone-side request while a worker forwards it to the laptop.
     job->phoneRequest = request->pause();
 
-
-    // -------------------------------------------------
-    // 3. Add request to GET queue.
-    // -------------------------------------------------
-
-    Serial.println("[ESP32] Adding request to GET queue...");
+    Serial.printf("[QUEUE][GET] Enqueueing path '%s' (queue depth before=%u).\n",
+                  job->path, (unsigned)uxQueueMessagesWaiting(getQueue));
 
     if (xQueueSend(getQueue, &job, 0) != pdPASS)
     {
-        Serial.println("[ESP32] GET queue is full!");
+        Serial.println("[QUEUE][GET] ERROR: Queue full; returning HTTP 503.");
 
         if (auto pausedRequest = job->phoneRequest.lock())
         {
@@ -515,13 +490,12 @@ void QueueGetRequest(AsyncWebServerRequest* request)
         }
 
         delete job;
-
         return;
     }
 
-    Serial.println("[ESP32] GET request queued.");
+    Serial.printf("[QUEUE][GET] Request queued successfully (queue depth now=%u).\n",
+                  (unsigned)uxQueueMessagesWaiting(getQueue));
 }
-
 
 // =====================================================
 // QUEUE POST REQUEST
@@ -529,31 +503,29 @@ void QueueGetRequest(AsyncWebServerRequest* request)
 
 void QueuePostRequest(AsyncWebServerRequest* request)
 {
+    // This is the async server callback context, not the POST worker task.
+    const int callbackCore = xPortGetCoreID();
+
     Serial.println();
-    Serial.println("[ESP32] POST request received.");
+    Serial.printf("[RX][POST][callback core %d] Incoming request: %s\n",
+                  callbackCore, request->url().c_str());
 
-
-    // -------------------------------------------------
-    // 1. Retrieve reconstructed body.
-    // -------------------------------------------------
-
+    // The body handler assembles incoming chunks in _tempObject before this
+    // callback runs. Retrieve that completed buffer here.
     RequestBodyBuffer* bodyBuffer =
         static_cast<RequestBodyBuffer*>(request->_tempObject);
-
 
     if (request->_tempObject == BODY_ALLOCATION_FAILED)
     {
         request->_tempObject = nullptr;
-
+        Serial.println("[RX][POST] ERROR: Request-body buffer allocation failed.");
         request->send(
             500,
             "application/json",
             "{\"message\":\"ESP32 could not allocate request body.\"}"
         );
-
         return;
     }
-
 
     if (bodyBuffer != nullptr)
     {
@@ -562,132 +534,74 @@ void QueuePostRequest(AsyncWebServerRequest* request)
         if (bodyBuffer->tooLarge)
         {
             delete bodyBuffer;
-
+            Serial.printf("[RX][POST] Rejected: body exceeds %u-byte limit.\n",
+                          (unsigned)MAX_BODY_SIZE);
             request->send(
                 413,
                 "application/json",
                 "{\"message\":\"Request body exceeds ESP32's size limit.\"}"
             );
-
             return;
         }
     }
-
-
-    // -------------------------------------------------
-    // 2. Allocate request job.
-    // -------------------------------------------------
 
     RequestJob* job = new (std::nothrow) RequestJob();
 
     if (job == nullptr)
     {
         delete bodyBuffer;
-
+        Serial.println("[QUEUE][POST] ERROR: Could not allocate request job.");
         request->send(
             503,
             "application/json",
             "{\"message\":\"ESP32 could not allocate POST request.\"}"
         );
-
         return;
     }
 
-
     job->isGet = false;
-
-    CopyString(
-        job->path,
-        sizeof(job->path),
-        request->url()
-    );
-
-
-    // -------------------------------------------------
-    // 3. Copy body into request job.
-    // -------------------------------------------------
+    CopyString(job->path, sizeof(job->path), request->url());
 
     if (bodyBuffer != nullptr)
     {
-        CopyString(
-            job->body,
-            sizeof(job->body),
-            String(bodyBuffer->data)
-        );
-
+        // Copy the assembled body into the job before releasing the temporary buffer.
+        CopyString(job->body, sizeof(job->body), String(bodyBuffer->data));
         delete bodyBuffer;
     }
 
+    CopyString(job->authorization, sizeof(job->authorization), request->header("Authorization"));
+    CopyString(job->contentType, sizeof(job->contentType), request->header("Content-Type"));
+    CopyString(job->accept, sizeof(job->accept), request->header("Accept"));
 
-    // -------------------------------------------------
-    // 4. Copy original headers.
-    // -------------------------------------------------
+    const size_t bodyLength = strlen(job->body);
+    Serial.printf("[RX][POST] Path='%s' | body bytes=%u | Content-Type='%s'\n",
+                  job->path, (unsigned)bodyLength,
+                  strlen(job->contentType) ? job->contentType : "(not supplied)");
+    Serial.println("[RX][POST] Payload contents omitted from log to avoid exposing student data/OTP.");
 
-    CopyString(
-        job->authorization,
-        sizeof(job->authorization),
-        request->header("Authorization")
-    );
-
-    CopyString(
-        job->contentType,
-        sizeof(job->contentType),
-        request->header("Content-Type")
-    );
-
-    CopyString(
-        job->accept,
-        sizeof(job->accept),
-        request->header("Accept")
-    );
-
-
-    // -------------------------------------------------
-    // 5. Validate POST body.
-    // -------------------------------------------------
-
-    Serial.printf("[CORE %d] Path: ", executingCore);
-    Serial.println(job->path);
-
-    Serial.printf("[CORE %d] Body length: ", executingCore);
-    Serial.println(strlen(job->body));
-
-    if (
-        (strcmp(job->path, "/register") == 0 ||
-         strcmp(job->path, "/attendance") == 0) &&
-        strlen(job->body) == 0
-    )
+    // These endpoints require JSON bodies. Reject an empty body before queueing.
+    if ((strcmp(job->path, "/register") == 0 ||
+         strcmp(job->path, "/attendance") == 0) && bodyLength == 0)
     {
-        Serial.println("[ESP32] ERROR: POST body is empty!");
-
+        Serial.println("[RX][POST] ERROR: Required request body is empty.");
         delete job;
-
         request->send(
             400,
             "application/json",
             "{\"message\":\"Request body is empty at ESP32.\"}"
         );
-
         return;
     }
 
-
-    // -------------------------------------------------
-    // 6. Pause original HTTP request.
-    // -------------------------------------------------
-
+    // Keep the original phone request alive until the worker relays the result.
     job->phoneRequest = request->pause();
 
-
-    // -------------------------------------------------
-    // 7. Add request to POST queue.
-    // -------------------------------------------------
-
-    Serial.println("[ESP32] Adding request to POST queue...");
+    Serial.printf("[QUEUE][POST] Enqueueing path '%s' (queue depth before=%u).\n",
+                  job->path, (unsigned)uxQueueMessagesWaiting(postQueue));
 
     if (xQueueSend(postQueue, &job, 0) != pdPASS)
     {
-        Serial.println("[ESP32] POST queue is full!");
+        Serial.println("[QUEUE][POST] ERROR: Queue full; returning HTTP 503.");
 
         if (auto pausedRequest = job->phoneRequest.lock())
         {
@@ -699,13 +613,12 @@ void QueuePostRequest(AsyncWebServerRequest* request)
         }
 
         delete job;
-
         return;
     }
 
-    Serial.println("[ESP32] POST request queued.");
+    Serial.printf("[QUEUE][POST] Request queued successfully (queue depth now=%u).\n",
+                  (unsigned)uxQueueMessagesWaiting(postQueue));
 }
-
 
 // =====================================================
 // GET WORKER TASK
@@ -714,32 +627,24 @@ void QueuePostRequest(AsyncWebServerRequest* request)
 void GET_Task(void* parameter)
 {
     RequestJob* job = nullptr;
+    const int executingCore = xPortGetCoreID();
 
-    Serial.printf("[GET] Worker started on Core %d.\n", xPortGetCoreID());
+    Serial.printf("[TASK][GET] Worker started. Executing on Core %d (pinned to Core 0).\n",
+                  executingCore);
 
     while (true)
     {
-        // Wait until a GET request enters the queue.
-
-        if (
-            xQueueReceive(
-                getQueue,
-                &job,
-                portMAX_DELAY
-            ) == pdPASS
-        )
+        // Block without busy-waiting until the callback places a job in getQueue.
+        if (xQueueReceive(getQueue, &job, portMAX_DELAY) == pdPASS)
         {
-            Serial.println();
-            Serial.printf("========== GET TASK | CORE %d ==========\n", xPortGetCoreID());
-
+            Serial.printf("\n[QUEUE][GET] Dequeued request. Core=%d | remaining queue depth=%u\n",
+                          xPortGetCoreID(), (unsigned)uxQueueMessagesWaiting(getQueue));
             ForwardRequest(job);
-
-            Serial.println("[ESP32] GET task completed.");
-            Serial.println("==============================");
+            Serial.printf("[TASK][GET] Request processing finished on Core %d.\n",
+                          xPortGetCoreID());
         }
     }
 }
-
 
 // =====================================================
 // POST WORKER TASK
@@ -748,32 +653,24 @@ void GET_Task(void* parameter)
 void POST_Task(void* parameter)
 {
     RequestJob* job = nullptr;
+    const int executingCore = xPortGetCoreID();
 
-    Serial.printf("[POST] Worker started on Core %d.\n", xPortGetCoreID());
+    Serial.printf("[TASK][POST] Worker started. Executing on Core %d (pinned to Core 1).\n",
+                  executingCore);
 
     while (true)
     {
-        // Wait until a POST request enters the queue.
-
-        if (
-            xQueueReceive(
-                postQueue,
-                &job,
-                portMAX_DELAY
-            ) == pdPASS
-        )
+        // Block until a POST job is available in postQueue.
+        if (xQueueReceive(postQueue, &job, portMAX_DELAY) == pdPASS)
         {
-            Serial.println();
-            Serial.printf("========== POST TASK | CORE %d ==========\n", xPortGetCoreID());
-
+            Serial.printf("\n[QUEUE][POST] Dequeued request. Core=%d | remaining queue depth=%u\n",
+                          xPortGetCoreID(), (unsigned)uxQueueMessagesWaiting(postQueue));
             ForwardRequest(job);
-
-            Serial.println("[ESP32] POST task completed.");
-            Serial.println("===============================");
+            Serial.printf("[TASK][POST] Request processing finished on Core %d.\n",
+                          xPortGetCoreID());
         }
     }
 }
-
 
 // =====================================================
 // REQUEST FORWARDING
@@ -782,98 +679,48 @@ void POST_Task(void* parameter)
 void ForwardRequest(RequestJob* job)
 {
     if (job == nullptr)
+    {
+        Serial.println("[WORKER] ERROR: Received a null request job.");
         return;
+    }
 
+    // This is the core actually executing the worker, not the async callback core.
     const int executingCore = xPortGetCoreID();
+    const char* method = job->isGet ? "GET" : "POST";
 
-    Serial.printf(
-        "\n[CORE %d] ForwardRequest() is processing a job.\n",
-        executingCore
-    );
+    Serial.printf("\n[FORWARD][Core %d] ===== Begin %s %s =====\n",
+                  executingCore, method, job->path);
 
-
-    // -------------------------------------------------
-    // 1. Check whether phone request still exists.
-    // -------------------------------------------------
-
+    // The phone may disconnect while its request is waiting in a queue.
     if (job->phoneRequest.expired())
     {
-        Serial.println("[ESP32] Phone disconnected before processing.");
-
+        Serial.printf("[FORWARD][Core %d] Phone disconnected before forwarding; dropping job.\n",
+                      executingCore);
         delete job;
-
         return;
     }
 
+    String laptopURL = String(LAPTOP_BASE_URL) + String(job->path);
+    const size_t bodyLength = strlen(job->body);
 
-    // -------------------------------------------------
-    // 2. Identify HTTP method.
-    // -------------------------------------------------
+    Serial.printf("[FORWARD][Core %d] Destination laptop: %s\n",
+                  executingCore, laptopURL.c_str());
+    Serial.printf("[FORWARD][Core %d] Request metadata: body=%u bytes | Content-Type=%s | Authorization=%s\n",
+                  executingCore,
+                  (unsigned)bodyLength,
+                  strlen(job->contentType) ? job->contentType : "(none)",
+                  strlen(job->authorization) ? "present" : "absent");
+    Serial.printf("[FORWARD][Core %d] Forwarding request to laptop backend...\n",
+                  executingCore);
 
-    const char* method =
-        job->isGet ? "GET" : "POST";
-
-
-    // -------------------------------------------------
-    // 3. Construct destination URL.
-    // -------------------------------------------------
-
-    String requestPath = job->path;
-
-    String laptopURL =
-        String(LAPTOP_BASE_URL) + requestPath;
-
-
-    Serial.printf("[CORE %d] Method: ", executingCore);
-    Serial.println(method);
-
-    Serial.printf("[CORE %d] Path: ", executingCore);
-    Serial.println(requestPath);
-
-    Serial.printf("[CORE %d] Destination: ", executingCore);
-    Serial.println(laptopURL);
-
-
-    // -------------------------------------------------
-    // 4. Display request information.
-    // -------------------------------------------------
-
-    Serial.printf("[CORE %d] Incoming request body:\n", executingCore);
-
-    if (strlen(job->body) > 0)
-    {
-        Serial.println(job->body);
-    }
-    else
-    {
-        Serial.println("[ESP32] No request body.");
-    }
-
-    Serial.printf("[CORE %d] Body length: ", executingCore);
-    Serial.println(strlen(job->body));
-
-    Serial.printf("[CORE %d] Content-Type: ", executingCore);
-    Serial.println(job->contentType);
-
-    Serial.printf("[CORE %d] Authorization header present: ", executingCore);
-    Serial.println(
-        strlen(job->authorization) > 0
-            ? "YES"
-            : "NO"
-    );
-
-
-    // -------------------------------------------------
-    // 5. Prepare laptop HTTP request.
-    // -------------------------------------------------
-
+    // HTTPClient performs the ESP32-to-laptop HTTP exchange.
     HTTPClient http;
-
     http.setTimeout(10000);
 
     if (!http.begin(laptopURL))
     {
-        Serial.println("[ESP32] Could not initialize HTTP.");
+        Serial.printf("[HTTP][Core %d] ERROR: Could not initialize backend connection.\n",
+                      executingCore);
 
         if (auto phoneRequest = job->phoneRequest.lock())
         {
@@ -885,128 +732,67 @@ void ForwardRequest(RequestJob* job)
         }
 
         delete job;
-
         return;
     }
 
-
-    // -------------------------------------------------
-    // 6. Forward original headers.
-    // -------------------------------------------------
-
+    // Preserve relevant headers from the phone's original request.
     if (strlen(job->authorization) > 0)
-    {
-        http.addHeader(
-            "Authorization",
-            job->authorization
-        );
-    }
+        http.addHeader("Authorization", job->authorization);
 
     if (strlen(job->contentType) > 0)
-    {
-        http.addHeader(
-            "Content-Type",
-            job->contentType
-        );
-    }
+        http.addHeader("Content-Type", job->contentType);
     else if (!job->isGet)
-    {
-        http.addHeader(
-            "Content-Type",
-            "application/json"
-        );
-    }
+        http.addHeader("Content-Type", "application/json");
 
     if (strlen(job->accept) > 0)
-    {
-        http.addHeader(
-            "Accept",
-            job->accept
-        );
-    }
+        http.addHeader("Accept", job->accept);
 
+    const char* responseHeaderKeys[] = { "Content-Type" };
+    http.collectHeaders(responseHeaderKeys, 1);
 
-    // -------------------------------------------------
-    // 7. Collect laptop response headers.
-    // -------------------------------------------------
-
-    const char* responseHeaderKeys[] = {
-        "Content-Type"
-    };
-
-    http.collectHeaders(
-        responseHeaderKeys,
-        1
-    );
-
-
-    // -------------------------------------------------
-    // 8. Forward request to laptop.
-    // -------------------------------------------------
-
-    Serial.printf("[CORE %d] Sending request to laptop...\n", executingCore);
-
+    // Send the same HTTP method received from the phone.
     int responseCode;
-
     if (job->isGet)
     {
         responseCode = http.sendRequest("GET");
     }
     else
     {
-        responseCode = http.sendRequest(
-            "POST",
-            String(job->body)
-        );
+        responseCode = http.sendRequest("POST", String(job->body));
     }
-
-
-    Serial.printf("[CORE %d] Laptop response code: ", executingCore);
-    Serial.println(responseCode);
-
-
-    // -------------------------------------------------
-    // 9. Relay laptop response to phone.
-    // -------------------------------------------------
 
     if (responseCode > 0)
     {
         String responseBody = http.getString();
-
-        String responseContentType =
-            http.header("Content-Type");
+        String responseContentType = http.header("Content-Type");
 
         if (responseContentType.length() == 0)
-        {
             responseContentType = "application/json";
-        }
 
-        Serial.printf("[CORE %d] Laptop response body:\n", executingCore);
-        Serial.println(responseBody);
-
-        Serial.printf("[CORE %d] Sending HTTP status to phone: ", executingCore);
-        Serial.println(responseCode);
-
+        // Log response metadata, not its contents: responses may contain student data.
+        Serial.printf("[HTTP][Core %d] Backend response: HTTP %d | %u bytes | Content-Type=%s\n",
+                      executingCore,
+                      responseCode,
+                      (unsigned)responseBody.length(),
+                      responseContentType.c_str());
 
         if (auto phoneRequest = job->phoneRequest.lock())
         {
-            phoneRequest->send(
-                responseCode,
-                responseContentType,
-                responseBody
-            );
-
-            Serial.printf("[CORE %d] Response sent to phone.\n", executingCore);
+            // Relay the backend's status, content type, and body to the phone.
+            phoneRequest->send(responseCode, responseContentType, responseBody);
+            Serial.printf("[RELAY][Core %d] Backend response relayed to phone (HTTP %d).\n",
+                          executingCore, responseCode);
         }
         else
         {
-            Serial.printf("[CORE %d] Phone disconnected before response.\n", executingCore);
+            Serial.printf("[RELAY][Core %d] Phone disconnected; response could not be delivered.\n",
+                          executingCore);
         }
     }
     else
     {
-        Serial.printf("[CORE %d] Connection error: ", executingCore);
-        Serial.println(http.errorToString(responseCode));
+        Serial.printf("[HTTP][Core %d] Backend connection failed: %s\n",
+                      executingCore, http.errorToString(responseCode).c_str());
 
         if (auto phoneRequest = job->phoneRequest.lock())
         {
@@ -1015,17 +801,12 @@ void ForwardRequest(RequestJob* job)
                 "application/json",
                 "{\"message\":\"ESP32 could not reach the laptop server.\"}"
             );
+            Serial.printf("[RELAY][Core %d] Returned HTTP 502 to phone.\n", executingCore);
         }
     }
 
-
-    // -------------------------------------------------
-    // 10. Release HTTP resources.
-    // -------------------------------------------------
-
     http.end();
-
+    Serial.printf("[FORWARD][Core %d] ===== Request forwarding complete =====\n",
+                  executingCore);
     delete job;
-
-    Serial.printf("[CORE %d] Request forwarding complete.\n", executingCore);
 }
